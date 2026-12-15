@@ -1,0 +1,3 @@
+[submodule "firmware-repo"]
+	path = firmware-repo
+	url = https://github.com/RfidResearchGroup/ChameleonUltra.git

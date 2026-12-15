@@ -1,0 +1,254 @@
+# Copy this file to .github/workflows/release.yml in your repository root
+# to automatically build & publish zero-dependency macOS, Windows, and Linux releases
+# whenever a semantic version tag (e.g. v1.0.0) is pushed.
+
+name: Release Tarn (Norn Lab)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (without leading v), e.g. 1.0.0"
+        required: false
+        default: "1.0.0-dev"
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.12"
+  PROJECT_DIR: "."
+
+jobs:
+  verify:
+    name: Privacy Audit & Full Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }} & Node
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Run privacy audit and Python + Web unit tests
+        shell: bash
+        run: |
+          python3 tools/release_audit.py --skip-screenshots
+          node studio/tests/test_web_edition.mjs
+          python3 -m unittest discover -s studio/tests -v
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    needs: [verify]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch: arm64
+          - os: macos-13
+            arch: x86_64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install liblzma (xz) for native HardNested build
+        shell: bash
+        run: brew install xz
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="${{ github.event.inputs.version || '1.0.0-dev' }}"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install PyInstaller (build-time only)
+        shell: bash
+        run: python3 -m pip install --upgrade pip "pyinstaller>=6.10,<7"
+
+      - name: Build standalone Tarn.app (${{ matrix.arch }})
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        env:
+          TARN_VERSION: ${{ steps.meta.outputs.version }}
+          CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          NOTARY_PROFILE: ${{ secrets.MACOS_NOTARY_PROFILE }}
+        run: |
+          chmod +x studio/tools/build_solvers.sh packaging/build-macos.sh
+          bash studio/tools/build_solvers.sh
+          ./packaging/build-macos.sh \
+            --mode onedir \
+            --arch "${{ matrix.arch }}" \
+            --version "${TARN_VERSION}" \
+            --output-dir dist-release/macos
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarn-macos-${{ matrix.arch }}
+          path: |
+            ${{ env.PROJECT_DIR }}/dist-release/macos/Tarn-*-macos-${{ matrix.arch }}.zip
+            ${{ env.PROJECT_DIR }}/dist-release/macos/Tarn-*-macos-${{ matrix.arch }}.zip.sha256
+            ${{ env.PROJECT_DIR }}/dist-release/macos/Tarn.command
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    needs: [verify]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $ver = "${{ github.event.inputs.version }}"
+            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "1.0.0-dev" }
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run Windows Python unit tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: pwsh
+        run: |
+          python -m py_compile studio/serial_win.py studio/card_intel.py packaging/launcher.py
+          python -m unittest -v studio/tests/test_serial_win.py studio/tests/test_card_intel.py studio.tests.test_auth.TestAuthPrimitives
+
+      - name: Install PyInstaller (build-time only)
+        shell: pwsh
+        run: python -m pip install --upgrade pip "pyinstaller>=6.10,<7"
+
+      - name: Build standalone Tarn.exe (x64)
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: pwsh
+        env:
+          TARN_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          .\packaging\build-windows.ps1 `
+            -Version $env:TARN_VERSION `
+            -OutputDir dist-release\windows `
+            -SkipVenv
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarn-windows-x64
+          path: |
+            ${{ env.PROJECT_DIR }}/dist-release/windows/Tarn-*-windows-x64.exe
+            ${{ env.PROJECT_DIR }}/dist-release/windows/Tarn-*-windows-x64.exe.sha256
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (x86_64)
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install build deps & liblzma
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y build-essential liblzma-dev
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="${{ github.event.inputs.version || '1.0.0-dev' }}"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install PyInstaller & build standalone ELF binary
+        shell: bash
+        run: |
+          python3 -m pip install --upgrade pip "pyinstaller>=6.10,<7"
+          chmod +x studio/tools/build_solvers.sh packaging/build-linux.sh
+          ./packaging/build-linux.sh --version "${{ steps.meta.outputs.version }}" --output-dir dist-release/linux
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarn-linux-x86_64
+          path: |
+            ${{ env.PROJECT_DIR }}/dist-release/linux/Tarn-*-linux-*
+            ${{ env.PROJECT_DIR }}/dist-release/linux/99-chameleon-ultra.rules
+            ${{ env.PROJECT_DIR }}/dist-release/linux/tarn.sh
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout static web & docs
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Package Static Web zip & assemble SHA256SUMS.txt
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          (cd studio/web && zip -qr "../../release-artifacts/Tarn-${VER}-static-web.zip" .)
+          cd release-artifacts
+          rm -f SHA256SUMS.txt
+          sha256sum Tarn-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/Tarn-*
+            release-artifacts/99-chameleon-ultra.rules
+            release-artifacts/tarn.sh
+            release-artifacts/Tarn.command
+            release-artifacts/SHA256SUMS.txt

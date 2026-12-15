@@ -1,0 +1,18 @@
+# Chameleon Ultra 定制固件产物校验（sha256）
+# 刷机包：
+#   ultra-dfu-app-v2.3.0-stock.zip  官方原版 v2.3.0（回滚用，在 backups/）
+#   ultra-dfu-app-ux.zip            定制 v2（上一稳定版）
+#   ultra-dfu-app-ux-v3.zip         定制 v3（长按A智能克隆 + 两轮审计修复）
+#   ultra-dfu-app-ux-v4.zip         定制 v4.2（读卡器场自动轮槽 v4.2）
+#   ultra-dfu-app-ux-v5.zip         定制 v5.1（双通道防撞包 + 极速BLE + 扇区批量读写）
+# 补丁对应 firmware-repo 工作区相对上游的 git diff。
+c7dac567b8beb28f32ca1f08a63d0899e20f63abd345934c33977ae2f1eee9e3  backups/ultra-dfu-app-v2.3.0-stock.zip
+6ab04c488d1d67f57141c47570d799784afd05b4af3774ea265090f408a3041f  dist/ultra-dfu-app-ux.zip
+e9019ccdd31cbec3b51667eddb481ade2644dd4ce232768198afb6a20411732f  dist/ultra-dfu-app-ux-v3.zip
+a7fb8968930f3ef8719195a9dec88cd57da2816b049cc1aeac4219019d35423b  dist/firmware-ux-v1.patch
+af689038ef9cc83861964202bf795251b5c2693b66d7790e915483e7a5172dc7  dist/firmware-ux-v2.patch
+7a4996303b767a42d5fb3ede718dc88be60c61e0ddf802fc79cd9c50fc93e8c0  dist/firmware-ux-v3.patch
+65587bb8701b2f7fd063ecf0f08baaa2b168a657a471fc7e038bba518abec634  dist/ultra-dfu-app-ux-v4.zip
+ad96d93526613da1db7048d84796b3aa0109179a38839c297945a4e0c92824ea  dist/firmware-ux-v4.patch
+7933e8877246cbc9dc8202062391f9e87c28097ba37b42fde3a55fb340fd9dd8  dist/ultra-dfu-app-ux-v5.zip
+5c7bda5234adcb65e70f7df5a7713fcb960f42d31b7bce605a37f5d1f54f6e6e  dist/firmware-ux-v5.patch

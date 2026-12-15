@@ -1,0 +1,4 @@
+# Allow non-root access to ChameleonUltra / ChameleonLite (USB CDC & Nordic DFU)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="6868", ATTRS{idProduct}=="8686", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="6868", ATTRS{idProduct}=="8686", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="521f", MODE="0666", GROUP="plugdev"

@@ -1,0 +1,10 @@
+{
+  "name": "Tarn — Norn Lab",
+  "short_name": "Tarn",
+  "description": "Norn Lab Tarn · Chameleon Ultra dual-band field console & mobile wallet",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#eae8e2",
+  "theme_color": "#eae8e2",
+  "icons": []
+}

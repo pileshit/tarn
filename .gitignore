@@ -1,0 +1,30 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+.build-venv-*/
+
+# Build & release staging outputs
+build-*/
+dist-release/
+studio/bin/
+temp_nonces.txt
+
+# Local Cloudflare Wrangler cache & secrets
+.wrangler/
+.dev.vars
+
+# Runtime local device/user state (never commit personal card data or credentials)
+studio/.studio-auth.json
+studio/card-styles.json
+studio/known-cards.json
+backups/slots-snapshot-*.json
+
+# Internal planning notes outside public scope
+docs/future-casioak-watch-concept.md

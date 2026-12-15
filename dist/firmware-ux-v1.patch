@@ -1,0 +1,723 @@
+diff --git a/firmware/application/src/app_main.c b/firmware/application/src/app_main.c
+index 119b1c7..514f161 100644
+--- a/firmware/application/src/app_main.c
++++ b/firmware/application/src/app_main.c
+@@ -15,6 +15,7 @@
+ #include "nfc_mf1.h"         // for nfc_tag_mf1_prng_seed
+ #include "nrf_power.h"
+ #include "nrf_pwr_mgmt.h"
++#include "nrf_sdh.h"
+ #include "nrfx_nfct.h"
+ #include "nrfx_power.h"
+ #include "nrf_drv_lpcomp.h"
+@@ -79,6 +80,31 @@ volatile bool m_is_field_on = false;
+ // cpu reset reason
+ static uint32_t m_reset_source;
+ static uint32_t m_gpregret_val;
++static bool m_ble_stack_ready = false;
++static bool m_usb_stack_ready = false;
++
++static void ble_passkey_init(void);
++
++static void ensure_ble_stack_ready(void) {
++    if (m_ble_stack_ready) {
++        return;
++    }
++    bool restart_emulation = (get_device_mode() == DEVICE_MODE_TAG);
++    if (restart_emulation) {
++        tag_emulation_sense_end();
++    }
++    ble_slave_init();
++    ble_passkey_init();
++    m_ble_stack_ready = true;
++    if (!m_usb_stack_ready) {
++        usb_cdc_init();
++        APP_ERROR_CHECK(app_usbd_power_events_enable());
++        m_usb_stack_ready = true;
++    }
++    if (restart_emulation) {
++        tag_emulation_sense_run();
++    }
++}
+ 
+ #define GPREGRET_CLEAR_VALUE_DEFAULT (0xFFFFFFFFUL)
+ #define RESET_ON_LF_FIELD_EXISTS_Msk (1UL)
+@@ -300,8 +326,14 @@ static void button_init(void) {
+ static void system_off_enter(void) {
+     ret_code_t ret;
+     m_system_off_processing = true;
+-    // Save tag data
+-    tag_emulation_save();
++    // Save modified settings & tag data; only wake SoftDevice if Flash write is actually needed.
++    if (settings_is_dirty() || tag_emulation_is_dirty()) {
++        if (!m_ble_stack_ready) {
++            ensure_ble_stack_ready();
++        }
++        settings_save_if_dirty();
++        tag_emulation_save();
++    }
+ 
+     if (g_is_low_battery_shutdown) {
+         // Don't create too complex animations, just blink LED1 three times.
+@@ -366,8 +398,12 @@ static void system_off_enter(void) {
+         // POWER_RAM_POWER_S3RETENTION_On << POWER_RAM_POWER_S3RETENTION_Pos |
+         // POWER_RAM_POWER_S4RETENTION_On << POWER_RAM_POWER_S4RETENTION_Pos |
+         POWER_RAM_POWER_S5RETENTION_On << POWER_RAM_POWER_S5RETENTION_Pos;
+-    ret = sd_power_ram_power_set(8, ram8_retention);
+-    APP_ERROR_CHECK(ret);
++    if (m_ble_stack_ready) {
++        ret = sd_power_ram_power_set(8, ram8_retention);
++        APP_ERROR_CHECK(ret);
++    } else {
++        NRF_POWER->RAM[8].POWERSET = ram8_retention;
++    }
+ 
+     // IOs that need to be configured as floating analog inputs ==> no pull-up or pull-down
+     uint32_t gpio_cfg_default_no_pull[] = {
+@@ -421,8 +457,12 @@ static void system_off_enter(void) {
+         // Close the comparator
+         nrf_drv_lpcomp_disable();
+         // Set the reason for Reset. After restarting, you need to get this reason to avoid misjudgment from the source of wake up.
+-        sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
+-        sd_power_gpregret_set(1, RESET_ON_LF_FIELD_EXISTS_Msk);
++        if (m_ble_stack_ready) {
++            sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
++            sd_power_gpregret_set(1, RESET_ON_LF_FIELD_EXISTS_Msk);
++        } else {
++            NRF_POWER->GPREGRET2 = RESET_ON_LF_FIELD_EXISTS_Msk;
++        }
+         // Trigger the RESET awakening system, restart the emulation process
+         nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_RESET);
+         return;
+@@ -434,14 +474,17 @@ static void system_off_enter(void) {
+     // Go to system-off mode (this function will not return; wakeup will cause a reset).
+     // Note that if you insert jlink or drive a Debug, you may report an error when entering the low power consumption.
+     // When starting debugging, we should disable low power consumption state values, or simply not enter low power consumption
+-    ret = sd_power_system_off();
+-
+-    // OK, here is very important. If you open the log output and enable RTT, you will not check the error of the low power mode
++    if (m_ble_stack_ready) {
++        ret = sd_power_system_off();
+ #if !(NRF_LOG_ENABLED && NRF_LOG_BACKEND_RTT_ENABLED)
+-    APP_ERROR_CHECK(ret);
++        APP_ERROR_CHECK(ret);
+ #else
+-    UNUSED_VARIABLE(ret);
++        UNUSED_VARIABLE(ret);
+ #endif
++    } else {
++        NRF_POWER->SYSTEMOFF = POWER_SYSTEMOFF_SYSTEMOFF_Enter << POWER_SYSTEMOFF_SYSTEMOFF_Pos;
++        __DSB();
++    }
+ 
+     // It is not supposed to enter here, but jlink debug mode it can be entered, at most is not normal hibernation just
+     // jlink connection, power consumption will rise, and hibernation will also be stuck in this step.
+@@ -452,12 +495,14 @@ static void system_off_enter(void) {
+ /**
+  *@brief :Detection of wake-up source
+  */
+-static void check_wakeup_src(void) {
+-    sd_power_reset_reason_get(&m_reset_source);
+-    sd_power_reset_reason_clr(m_reset_source);
++static void check_wakeup_src(bool fast_field_wake) {
++    if (!fast_field_wake) {
++        sd_power_reset_reason_get(&m_reset_source);
++        sd_power_reset_reason_clr(m_reset_source);
+ 
+-    sd_power_gpregret_get(1, &m_gpregret_val);
+-    sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
++        sd_power_gpregret_get(1, &m_gpregret_val);
++        sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
++    }
+ 
+ 
+     /*
+@@ -518,14 +563,19 @@ static void check_wakeup_src(void) {
+         // It is currently the wake-up system of the emulation card event, we can make the strong lights on the field first
+         TAG_FIELD_LED_ON();
+ 
+-        uint8_t animation_config = settings_get_animation_config();
+-        if (animation_config == SettingsAnimationModeFull) {
+-            // In the case of field wake-up, only one round of RGB is swept as the power-on animation
+-            rgb_marquee_sweep_to(color, !dir, dir ? slot : 7 - slot);
+-        } else if (animation_config == SettingsAnimationModeSymmetric) {
+-            rgb_marquee_symmetric_out(color, slot);
+-        } else {
++        if (fast_field_wake) {
++            // Skip blocking marquee animations on fast field wakeup so tag emulation stays immediate
+             set_slot_light_color(color);
++        } else {
++            uint8_t animation_config = settings_get_animation_config();
++            if (animation_config == SettingsAnimationModeFull) {
++                // In the case of field wake-up, only one round of RGB is swept as the power-on animation
++                rgb_marquee_sweep_to(color, !dir, dir ? slot : 7 - slot);
++            } else if (animation_config == SettingsAnimationModeSymmetric) {
++                rgb_marquee_symmetric_out(color, slot);
++            } else {
++                set_slot_light_color(color);
++            }
+         }
+         light_up_by_slot();
+ 
+@@ -1137,39 +1187,90 @@ int main(void) {
+     fds_util_init();          // Initialize fds tool
+     settings_load_config();   // Load settings from flash
+ 
++    // Inspect hardware reset & USB status before enabling SoftDevice so field wakes skip the ~500ms BLE init.
++    uint32_t raw_resetreas = NRF_POWER->RESETREAS;
++    uint32_t raw_gpregret2 = NRF_POWER->GPREGRET2;
++    bool raw_field_wake =
++        ((raw_resetreas & (POWER_RESETREAS_NFC_Msk | POWER_RESETREAS_LPCOMP_Msk)) != 0) ||
++        ((raw_gpregret2 & RESET_ON_LF_FIELD_EXISTS_Msk) != 0);
++    bool raw_usb_present =
++        ((NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0);
++    bool fast_field_wake = raw_field_wake && !raw_usb_present;
++
+     init_leds();              // LED initialization
+     log_init();               // Log initialization
+     gpio_te_init();           // Initialize GPIO matrix library
+     app_timers_init();        // Initialize soft timer
+     power_management_init();  // Power management initialization
+-    usb_cdc_init();           // USB cdc emulation initialization
+-    ble_slave_init();         // Bluetooth protocol stack initialization
++
++    if (fast_field_wake) {
++        m_reset_source = raw_resetreas;
++        m_gpregret_val = raw_gpregret2;
++        NRF_POWER->RESETREAS = raw_resetreas;
++        NRF_POWER->GPREGRET2 = 0;
++
++        // Start 32kHz XTAL LFCLK asynchronously (matches NRF_SDH_CLOCK_LF_SRC=1 and avoids blocking tag_mode_enter).
++        if ((NRF_CLOCK->LFCLKSTAT & CLOCK_LFCLKSTAT_STATE_Msk) == 0) {
++            NRF_CLOCK->LFCLKSRC = (CLOCK_LFCLKSRC_SRC_Xtal << CLOCK_LFCLKSRC_SRC_Pos);
++            NRF_CLOCK->EVENTS_LFCLKSTARTED = 0;
++            NRF_CLOCK->TASKS_LFCLKSTART = 1;
++        }
++        ble_adc_only_init();
++    } else {
++        usb_cdc_init();       // USB cdc emulation initialization
++        ble_slave_init();     // Bluetooth protocol stack initialization
++        m_ble_stack_ready = true;
++    }
+ 
+     rng_drv_and_srand_init(); // Random number generator initialization
+     bsp_timer_init();         // Initialize timeout timer
+     bsp_timer_start();        // Start BSP TIMER and prepare it for processing business logic
+     button_init();            // Button initialization for handling business logic
+     sleep_timer_init();       // Soft timer initialization for hibernation
++    ble_battery_sample_now(); // Populate initial battery level after sleep_timer_init()
+     tag_emulation_init();     // Analog card initialization
+     rgb_marquee_init();       // Light effect initialization
+ 
+-    ble_passkey_init();       // init ble connect key.
++    if (m_ble_stack_ready) {
++        ble_passkey_init();   // init ble connect key.
++    }
+ 
+     // cmd callback register
+     on_data_frame_complete(on_data_frame_received);
+ 
+-    check_wakeup_src();       // Detect wake-up source and decide BLE broadcast and subsequent hibernation action according to the wake-up source
+-    tag_mode_enter();         // Enter card emulation mode by default
+-
+-    // usbd event listener
+-    APP_ERROR_CHECK(app_usbd_power_events_enable());
++    if (fast_field_wake) {
++        // Enter card emulation BEFORE LED/sleep setup for minimum field-wake latency.
++        tag_mode_enter();
++        check_wakeup_src(true);
++    } else {
++        check_wakeup_src(false);  // Detect wake-up source and decide BLE broadcast and subsequent hibernation action
++        tag_mode_enter();         // Enter card emulation mode by default
++        APP_ERROR_CHECK(app_usbd_power_events_enable());
++        m_usb_stack_ready = true;
++    }
+ 
+     bsp_wdt_init();
+     // Enter main loop.
+     NRF_LOG_INFO("Chameleon working");
+     while (1) {
++        if (!m_ble_stack_ready) {
++            if ((NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0 ||
++                m_is_a_btn_press || m_is_b_btn_press || m_is_a_btn_release || m_is_b_btn_release) {
++                ensure_ble_stack_ready();
++                advertising_start(false);
++            }
++        }
++
++        if (g_usb_unplug_save_pending) {
++            g_usb_unplug_save_pending = false;
++            settings_save_if_dirty();
++            tag_emulation_save();
++        }
++
+         // process lesc event
+-        lesc_event_process();
++        if (m_ble_stack_ready) {
++            lesc_event_process();
++        }
+         battery_status_display_process();
+         // Button event process
+         button_press_process();
+@@ -1191,7 +1292,9 @@ int main(void) {
+         // Log print process
+         while (NRF_LOG_PROCESS());
+         // USB event process
+-        while (app_usbd_event_queue_process());
++        if (m_usb_stack_ready) {
++            while (app_usbd_event_queue_process());
++        }
+         // WDT refresh
+         bsp_wdt_feed();
+         // No task to process, system sleep enter.
+diff --git a/firmware/application/src/ble_main.c b/firmware/application/src/ble_main.c
+index b56d29d..3a6a56c 100644
+--- a/firmware/application/src/ble_main.c
++++ b/firmware/application/src/ble_main.c
+@@ -743,37 +743,68 @@ static void battery_level_meas_timeout_handler(void *p_context) {
+         return;
+     }
+ 
+-    // Here we fetch the conversion result from the ADC, convert the value into
+-    // percentage and send it to peer.
+-    ret_code_t err_code;
+-    nrf_saadc_value_t adc_result;
+-    err_code = nrfx_saadc_sample_convert(ADC_CHANNEL, &adc_result);
+-    APP_ERROR_CHECK(err_code);
++    // Take 5 samples and pick the median to reject single-sample wake/ADC spikes (Issue #512).
++    enum { BATT_SAMPLE_COUNT = 5 };
++    int32_t samples[BATT_SAMPLE_COUNT];
++    for (uint8_t i = 0; i < BATT_SAMPLE_COUNT; i++) {
++        nrf_saadc_value_t raw = 0;
++        ret_code_t err_code = nrfx_saadc_sample_convert(ADC_CHANNEL, &raw);
++        APP_ERROR_CHECK(err_code);
++        samples[i] = (raw < 0) ? 0 : (int32_t)raw;
++    }
++    for (uint8_t i = 1; i < BATT_SAMPLE_COUNT; i++) {
++        int32_t key = samples[i];
++        int8_t j = (int8_t)i - 1;
++        while (j >= 0 && samples[j] > key) {
++            samples[j + 1] = samples[j];
++            j--;
++        }
++        samples[j + 1] = key;
++    }
++    int32_t median_adc = samples[BATT_SAMPLE_COUNT / 2];
++    uint16_t measured_mv = (uint16_t)(ADC_RESULT_IN_MILLI_VOLTS(median_adc) + 100);
+ 
+-    batt_lvl_in_milli_volts = ADC_RESULT_IN_MILLI_VOLTS(adc_result) + 100;
++    // Reject impossible floating/unsettled <1500mV glitches on wake before ADC reference settles.
++    static uint8_t s_low_batt_consecutive_count = 0;
++    if (measured_mv < 1500U) {
++        NRF_LOG_WARNING("Ignoring unsettled battery ADC reading: %u mV", measured_mv);
++        return;
++    }
++
++    batt_lvl_in_milli_volts = measured_mv;
+     percentage_batt_lvl = BATVOL2PERCENT(batt_lvl_in_milli_volts);
+ 
+-    // if battery service is notification enable, we can send msg to device.
+-    err_code = ble_bas_battery_level_update(&m_bas, percentage_batt_lvl, BLE_CONN_HANDLE_ALL);
+-    if ((err_code != NRF_SUCCESS) &&
+-            (err_code != NRF_ERROR_INVALID_STATE) &&
+-            (err_code != NRF_ERROR_RESOURCES) &&
+-            (err_code != NRF_ERROR_BUSY) &&
+-            (err_code != NRF_ERROR_FORBIDDEN) &&
+-            (err_code != BLE_ERROR_GATTS_SYS_ATTR_MISSING)) {
+-        APP_ERROR_HANDLER(err_code);
++    // Only notify BLE BAS if SoftDevice is actually enabled.
++    if (nrf_sdh_is_enabled()) {
++        ret_code_t err_code = ble_bas_battery_level_update(&m_bas, percentage_batt_lvl, BLE_CONN_HANDLE_ALL);
++        if ((err_code != NRF_SUCCESS) &&
++                (err_code != NRF_ERROR_INVALID_STATE) &&
++                (err_code != NRF_ERROR_RESOURCES) &&
++                (err_code != NRF_ERROR_BUSY) &&
++                (err_code != NRF_ERROR_FORBIDDEN) &&
++                (err_code != BLE_ERROR_GATTS_SYS_ATTR_MISSING)) {
++            APP_ERROR_HANDLER(err_code);
++        }
+     }
+ 
+-    // check low battery level, if level == 0, we can try to shutdown.
++    // Require 3 consecutive 0% measurements before triggering low-battery shutdown.
+     if (percentage_batt_lvl == 0) {
+-        NRF_LOG_INFO("battery too low, try to shutdown...");
+-        g_is_low_battery_shutdown = true;
+-        sleep_timer_start(SLEEP_NO_BATTERY_SHUTDOWN);
++        if (s_low_batt_consecutive_count < 3U) {
++            s_low_batt_consecutive_count++;
++        }
++        if (s_low_batt_consecutive_count >= 3U) {
++            NRF_LOG_INFO("battery too low, try to shutdown...");
++            g_is_low_battery_shutdown = true;
++            sleep_timer_start(SLEEP_NO_BATTERY_SHUTDOWN);
++        }
+     } else {
++        s_low_batt_consecutive_count = 0;
+         g_is_low_battery_shutdown = false;
+     }
+ }
+ 
++static bool m_adc_initialized = false;
++
+ void create_battery_timer(void) {
+     ret_code_t err_code;
+     // Create battery timer.
+@@ -784,12 +815,26 @@ void create_battery_timer(void) {
+     APP_ERROR_CHECK(err_code);
+ }
+ 
++void ble_adc_only_init(void) {
++    if (m_adc_initialized) {
++        return;
++    }
++    adc_configure();                    // ADC initialization
++    create_battery_timer();             // Create a battery power update timer
++    m_adc_initialized = true;
++}
++
++void ble_battery_sample_now(void) {
++    if (m_adc_initialized) {
++        battery_level_meas_timeout_handler(NULL);
++    }
++}
++
+ /**
+  * @brief Function for init ble slave.
+  */
+ void ble_slave_init(void) {
+-    adc_configure();                    // ADC initialization
+-    create_battery_timer();             // Create a battery power update timer
++    ble_adc_only_init();
+     ble_stack_init();                   // BLE protocol stack initialization
+     gap_params_init();                  // GAP parameter initialization
+     gatt_init();                        // Gatt protocol initialization
+diff --git a/firmware/application/src/ble_main.h b/firmware/application/src/ble_main.h
+index 9250d2f..542d193 100644
+--- a/firmware/application/src/ble_main.h
++++ b/firmware/application/src/ble_main.h
+@@ -11,6 +11,8 @@ extern uint8_t percentage_batt_lvl;
+ 
+ typedef void (*lf_adc_callback_t)(nrf_saadc_value_t *, size_t);
+ 
++void ble_adc_only_init(void);
++void ble_battery_sample_now(void);
+ void ble_slave_init(void);
+ void advertising_start(bool erase_bonds);
+ void advertising_stop(void);
+diff --git a/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c b/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c
+index 733dd2e..3bce89a 100644
+--- a/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c
++++ b/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c
+@@ -5,6 +5,7 @@
+ #include "bsp_delay.h"
+ #include "fds_util.h"
+ #include "nrf_gpio.h"
++#include "nrf_sdh.h"
+ #include "nrf_soc.h"
+ #include "nrfx_lpcomp.h"
+ #include "nrfx_pwm.h"
+@@ -151,6 +152,8 @@ static void pwm_init(void) {
+     APP_ERROR_CHECK(err_code);
+ }
+ 
++static bool m_lf_hfclk_sd_requested = false;
++
+ static void lf_sense_enable(void) {
+     // PWM bit timing divides HFCLK by a fixed ratio. On HFINT (64 MHz RC,
+     // ±1.5% at 25°C after factory trim, wider over temperature) this gives a
+@@ -165,12 +168,26 @@ static void lf_sense_enable(void) {
+     // but does not preclude the differential-phase encodings supported here.
+     //
+     // Paired release in lf_sense_disable(). SD reference-counts HFXO requests,
+-    // so this coexists with BLE. Both functions run from thread context
+-    // (tag_mode_enter/tag_emulation_sense_end) where SVCs are safe.
+-    sd_clock_hfclk_request();
+-    uint32_t hfclk_running = 0;
+-    while (!hfclk_running) {
+-        sd_clock_hfclk_is_running(&hfclk_running);
++    // so this coexists with BLE. When SoftDevice is deferred on fast field wake,
++    // start HFXO directly via NRF_CLOCK.
++    if (nrf_sdh_is_enabled()) {
++        m_lf_hfclk_sd_requested = true;
++        sd_clock_hfclk_request();
++        uint32_t hfclk_running = 0;
++        while (!hfclk_running) {
++            sd_clock_hfclk_is_running(&hfclk_running);
++        }
++    } else {
++        m_lf_hfclk_sd_requested = false;
++        if ((NRF_CLOCK->HFCLKSTAT & (CLOCK_HFCLKSTAT_STATE_Msk | CLOCK_HFCLKSTAT_SRC_Msk)) !=
++                ((CLOCK_HFCLKSTAT_STATE_Running << CLOCK_HFCLKSTAT_STATE_Pos) |
++                 (CLOCK_HFCLKSTAT_SRC_Xtal << CLOCK_HFCLKSTAT_SRC_Pos))) {
++            NRF_CLOCK->EVENTS_HFCLKSTARTED = 0;
++            NRF_CLOCK->TASKS_HFCLKSTART = 1;
++            while (NRF_CLOCK->EVENTS_HFCLKSTARTED == 0) {
++                __NOP();
++            }
++        }
+     }
+ 
+     lpcomp_init();
+@@ -185,7 +202,14 @@ static void lf_sense_disable(void) {
+     nrfx_lpcomp_uninit();
+     m_pwm_seq = NULL;
+     m_is_lf_emulating = false;
+-    sd_clock_hfclk_release();
++    if (m_lf_hfclk_sd_requested) {
++        m_lf_hfclk_sd_requested = false;
++        if (nrf_sdh_is_enabled()) {
++            sd_clock_hfclk_release();
++        }
++    } else if (!nrf_sdh_is_enabled()) {
++        NRF_CLOCK->TASKS_HFCLKSTOP = 1;
++    }
+ }
+ 
+ static enum {
+diff --git a/firmware/application/src/rfid/nfctag/tag_emulation.c b/firmware/application/src/rfid/nfctag/tag_emulation.c
+index 1741789..7bf4c67 100644
+--- a/firmware/application/src/rfid/nfctag/tag_emulation.c
++++ b/firmware/application/src/rfid/nfctag/tag_emulation.c
+@@ -563,6 +563,38 @@ void tag_emulation_init(void) {
+     tag_emulation_load_data();    // Load the data of the emulated card
+ }
+ 
++static bool is_data_dirty_by_tag_type(tag_specific_type_t tag_type) {
++    if (tag_type == TAG_TYPE_UNDEFINED) {
++        return false;
++    }
++    tag_data_buffer_t *buffer = get_buffer_by_tag_type(tag_type);
++    if (buffer == NULL) {
++        return false;
++    }
++    tag_datas_savecb_t fn_savecb = get_data_savecb_from_tag_type(tag_type);
++    if (fn_savecb == NULL) {
++        return false;
++    }
++    int data_byte_length = fn_savecb(tag_type, buffer);
++    if (data_byte_length <= 0 || data_byte_length > buffer->length) {
++        return false;
++    }
++    uint16_t crc;
++    calc_14a_crc_lut(buffer->buffer, data_byte_length, (uint8_t *)&crc);
++    return crc != *buffer->crc;
++}
++
++bool tag_emulation_is_dirty(void) {
++    uint16_t new_calc_crc;
++    calc_14a_crc_lut((uint8_t *)&slotConfig, sizeof(slotConfig), (uint8_t *)&new_calc_crc);
++    if (new_calc_crc != m_slot_config_crc) {
++        return true;
++    }
++    uint8_t slot = tag_emulation_get_slot();
++    return is_data_dirty_by_tag_type(slotConfig.slots[slot].tag_hf) ||
++           is_data_dirty_by_tag_type(slotConfig.slots[slot].tag_lf);
++}
++
+ /**
+  * Save the tag data (written from RAM to Flash)
+  */
+diff --git a/firmware/application/src/rfid/nfctag/tag_emulation.h b/firmware/application/src/rfid/nfctag/tag_emulation.h
+index f1e88c2..87ac7da 100644
+--- a/firmware/application/src/rfid/nfctag/tag_emulation.h
++++ b/firmware/application/src/rfid/nfctag/tag_emulation.h
+@@ -78,6 +78,7 @@ STATIC_ASSERT(sizeof(tag_slot_config_t) == TAG_SLOT_CONFIG_CURRENT_SIZE);
+ void tag_emulation_init(void);
+ // Some of the data stored in RAM can be saved to Flash through this interface
+ void tag_emulation_save(void);
++bool tag_emulation_is_dirty(void);
+ 
+ // Starting and ending of the emulation card
+ void tag_emulation_load_data(void);
+diff --git a/firmware/application/src/settings.c b/firmware/application/src/settings.c
+index 41bfb57..3d3b83b 100644
+--- a/firmware/application/src/settings.c
++++ b/firmware/application/src/settings.c
+@@ -15,6 +15,7 @@ NRF_LOG_MODULE_REGISTER();
+ static settings_data_t config;
+ static uint16_t m_config_crc;
+ static bool m_ble_pairing_enable_first_load_value;
++static bool m_settings_dirty = false;
+ 
+ static void update_config_crc(void) {
+     calc_14a_crc_lut((uint8_t *)&config, sizeof(config), (uint8_t *)&m_config_crc);
+@@ -135,6 +136,7 @@ void settings_load_config(void) {
+         settings_save_config();
+     }
+ 
++    m_settings_dirty = false;
+     // Assign values only after the first configuration load.
+     m_ble_pairing_enable_first_load_value = config.ble_pairing_enable;
+ }
+@@ -147,23 +149,39 @@ uint8_t settings_save_config(void) {
+         if (ret) {
+             NRF_LOG_INFO("Save config success.");
+             update_config_crc();
++            m_settings_dirty = false;
+         } else {
+             NRF_LOG_ERROR("Save config error.");
+             return STATUS_FLASH_WRITE_FAIL;
+         }
+     } else {
++        m_settings_dirty = false;
+         NRF_LOG_INFO("Config did not change.");
+     }
+ 
+     return STATUS_SUCCESS;
+ }
+ 
++bool settings_is_dirty(void) {
++    return m_settings_dirty || config_did_change();
++}
++
++uint8_t settings_save_if_dirty(void) {
++    if (!m_settings_dirty) {
++        return STATUS_SUCCESS;
++    }
++    return settings_save_config();
++}
++
+ uint8_t settings_get_animation_config() {
+     return config.animation_config;
+ }
+ 
+ void settings_set_animation_config(uint8_t value) {
+-    config.animation_config = value;
++    if (config.animation_config != value) {
++        config.animation_config = value;
++        m_settings_dirty = true;
++    }
+ }
+ 
+ /**
+@@ -245,12 +263,18 @@ void settings_set_button_press_config(char which, uint8_t value) {
+     switch (which) {
+         case 'a':
+         case 'A':
+-            config.button_a_press = value;
++            if (config.button_a_press != value) {
++                config.button_a_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         case 'b':
+         case 'B':
+-            config.button_b_press = value;
++            if (config.button_b_press != value) {
++                config.button_b_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         default:
+@@ -270,12 +294,18 @@ void settings_set_long_button_press_config(char which, uint8_t value) {
+     switch (which) {
+         case 'a':
+         case 'A':
+-            config.button_a_long_press = value;
++            if (config.button_a_long_press != value) {
++                config.button_a_long_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         case 'b':
+         case 'B':
+-            config.button_b_long_press = value;
++            if (config.button_b_long_press != value) {
++                config.button_b_long_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         default:
+@@ -295,11 +325,17 @@ uint8_t *settings_get_ble_connect_key(void) {
+  * @param key Ble connect key for your device
+  */
+ void settings_set_ble_connect_key(uint8_t *key) {
+-    memcpy(config.ble_connect_key, key, BLE_PAIRING_KEY_LEN);
++    if (memcmp(config.ble_connect_key, key, BLE_PAIRING_KEY_LEN) != 0) {
++        memcpy(config.ble_connect_key, key, BLE_PAIRING_KEY_LEN);
++        m_settings_dirty = true;
++    }
+ }
+ 
+ void settings_set_ble_pairing_enable(bool enable) {
+-    config.ble_pairing_enable = enable;
++    if (config.ble_pairing_enable != enable) {
++        config.ble_pairing_enable = enable;
++        m_settings_dirty = true;
++    }
+ }
+ 
+ bool settings_get_ble_pairing_enable(void) {
+@@ -315,7 +351,10 @@ uint32_t settings_get_sleep_timeout(void) {
+ }
+ 
+ void settings_set_sleep_timeout(uint8_t seconds) {
+-    config.sleep_timeout = seconds;
++    if (config.sleep_timeout != seconds) {
++        config.sleep_timeout = seconds;
++        m_settings_dirty = true;
++    }
+ }
+ 
+ uint16_t settings_get_long_press_threshold(void) {
+@@ -326,5 +365,8 @@ void settings_set_long_press_threshold(uint16_t duration) {
+     if (duration < SETTINGS_LONG_PRESS_THRESHOLD_MIN_MS) {
+         duration = SETTINGS_LONG_PRESS_THRESHOLD_MIN_MS;
+     }
+-    config.long_press_threshold = duration;
++    if (config.long_press_threshold != duration) {
++        config.long_press_threshold = duration;
++        m_settings_dirty = true;
++    }
+ }
+diff --git a/firmware/application/src/settings.h b/firmware/application/src/settings.h
+index 704fdea..301308f 100644
+--- a/firmware/application/src/settings.h
++++ b/firmware/application/src/settings.h
+@@ -74,6 +74,8 @@ void settings_init_config(void);
+ void settings_migrate(void);
+ void settings_load_config(void);
+ uint8_t settings_save_config(void);
++bool settings_is_dirty(void);
++uint8_t settings_save_if_dirty(void);
+ uint8_t settings_get_animation_config(void);
+ void settings_set_animation_config(uint8_t value);
+ uint8_t settings_get_button_press_config(char which);
+diff --git a/firmware/application/src/usb_main.c b/firmware/application/src/usb_main.c
+index d0525b3..4679aad 100644
+--- a/firmware/application/src/usb_main.c
++++ b/firmware/application/src/usb_main.c
+@@ -40,6 +40,7 @@ APP_USBD_CDC_ACM_GLOBAL_DEF(m_app_cdc_acm,
+ volatile bool g_usb_connected = false;
+ volatile bool g_usb_port_opened = false;
+ volatile bool g_usb_led_marquee_enable = true;
++volatile bool g_usb_unplug_save_pending = false;
+ static uint8_t cdc_data_buffer[NRF_DRV_USBD_EPSIZE];
+ 
+ /** @brief User event handler @ref app_usbd_cdc_acm_user_ev_handler_t */
+@@ -115,6 +116,7 @@ static void usbd_user_ev_handler(app_usbd_event_type_t event) {
+             NRF_LOG_INFO("USB power removed");
+             g_usb_connected = false;
+             g_usb_led_marquee_enable = false;
++            g_usb_unplug_save_pending = true;
+             app_usbd_stop();
+             break;
+ 
+diff --git a/firmware/application/src/usb_main.h b/firmware/application/src/usb_main.h
+index d7469ec..e2d20ee 100644
+--- a/firmware/application/src/usb_main.h
++++ b/firmware/application/src/usb_main.h
+@@ -4,6 +4,8 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ 
++extern volatile bool g_usb_unplug_save_pending;
++
+ void usb_cdc_init(void);
+ void usb_cdc_write(const void *p_buf, uint16_t length);
+ bool is_usb_working(void);

@@ -1,0 +1,1679 @@
+diff --git a/firmware/application/src/app_main.c b/firmware/application/src/app_main.c
+index 119b1c7..28b4582 100644
+--- a/firmware/application/src/app_main.c
++++ b/firmware/application/src/app_main.c
+@@ -15,6 +15,7 @@
+ #include "nfc_mf1.h"         // for nfc_tag_mf1_prng_seed
+ #include "nrf_power.h"
+ #include "nrf_pwr_mgmt.h"
++#include "nrf_sdh.h"
+ #include "nrfx_nfct.h"
+ #include "nrfx_power.h"
+ #include "nrf_drv_lpcomp.h"
+@@ -79,6 +80,31 @@ volatile bool m_is_field_on = false;
+ // cpu reset reason
+ static uint32_t m_reset_source;
+ static uint32_t m_gpregret_val;
++static bool m_ble_stack_ready = false;
++static bool m_usb_stack_ready = false;
++
++static void ble_passkey_init(void);
++
++static void ensure_ble_stack_ready(void) {
++    if (m_ble_stack_ready) {
++        return;
++    }
++    bool restart_emulation = (get_device_mode() == DEVICE_MODE_TAG);
++    if (restart_emulation) {
++        tag_emulation_sense_end();
++    }
++    ble_slave_init();
++    ble_passkey_init();
++    m_ble_stack_ready = true;
++    if (!m_usb_stack_ready) {
++        usb_cdc_init();
++        APP_ERROR_CHECK(app_usbd_power_events_enable());
++        m_usb_stack_ready = true;
++    }
++    if (restart_emulation) {
++        tag_emulation_sense_run();
++    }
++}
+ 
+ #define GPREGRET_CLEAR_VALUE_DEFAULT (0xFFFFFFFFUL)
+ #define RESET_ON_LF_FIELD_EXISTS_Msk (1UL)
+@@ -300,8 +326,14 @@ static void button_init(void) {
+ static void system_off_enter(void) {
+     ret_code_t ret;
+     m_system_off_processing = true;
+-    // Save tag data
+-    tag_emulation_save();
++    // Save modified settings & tag data; only wake SoftDevice if Flash write is actually needed.
++    if (settings_is_dirty() || tag_emulation_is_dirty()) {
++        if (!m_ble_stack_ready) {
++            ensure_ble_stack_ready();
++        }
++        settings_save_if_dirty();
++        tag_emulation_save();
++    }
+ 
+     if (g_is_low_battery_shutdown) {
+         // Don't create too complex animations, just blink LED1 three times.
+@@ -366,8 +398,12 @@ static void system_off_enter(void) {
+         // POWER_RAM_POWER_S3RETENTION_On << POWER_RAM_POWER_S3RETENTION_Pos |
+         // POWER_RAM_POWER_S4RETENTION_On << POWER_RAM_POWER_S4RETENTION_Pos |
+         POWER_RAM_POWER_S5RETENTION_On << POWER_RAM_POWER_S5RETENTION_Pos;
+-    ret = sd_power_ram_power_set(8, ram8_retention);
+-    APP_ERROR_CHECK(ret);
++    if (m_ble_stack_ready) {
++        ret = sd_power_ram_power_set(8, ram8_retention);
++        APP_ERROR_CHECK(ret);
++    } else {
++        NRF_POWER->RAM[8].POWERSET = ram8_retention;
++    }
+ 
+     // IOs that need to be configured as floating analog inputs ==> no pull-up or pull-down
+     uint32_t gpio_cfg_default_no_pull[] = {
+@@ -421,8 +457,12 @@ static void system_off_enter(void) {
+         // Close the comparator
+         nrf_drv_lpcomp_disable();
+         // Set the reason for Reset. After restarting, you need to get this reason to avoid misjudgment from the source of wake up.
+-        sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
+-        sd_power_gpregret_set(1, RESET_ON_LF_FIELD_EXISTS_Msk);
++        if (m_ble_stack_ready) {
++            sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
++            sd_power_gpregret_set(1, RESET_ON_LF_FIELD_EXISTS_Msk);
++        } else {
++            NRF_POWER->GPREGRET2 = RESET_ON_LF_FIELD_EXISTS_Msk;
++        }
+         // Trigger the RESET awakening system, restart the emulation process
+         nrf_pwr_mgmt_shutdown(NRF_PWR_MGMT_SHUTDOWN_RESET);
+         return;
+@@ -434,14 +474,17 @@ static void system_off_enter(void) {
+     // Go to system-off mode (this function will not return; wakeup will cause a reset).
+     // Note that if you insert jlink or drive a Debug, you may report an error when entering the low power consumption.
+     // When starting debugging, we should disable low power consumption state values, or simply not enter low power consumption
+-    ret = sd_power_system_off();
+-
+-    // OK, here is very important. If you open the log output and enable RTT, you will not check the error of the low power mode
++    if (m_ble_stack_ready) {
++        ret = sd_power_system_off();
+ #if !(NRF_LOG_ENABLED && NRF_LOG_BACKEND_RTT_ENABLED)
+-    APP_ERROR_CHECK(ret);
++        APP_ERROR_CHECK(ret);
+ #else
+-    UNUSED_VARIABLE(ret);
++        UNUSED_VARIABLE(ret);
+ #endif
++    } else {
++        NRF_POWER->SYSTEMOFF = POWER_SYSTEMOFF_SYSTEMOFF_Enter << POWER_SYSTEMOFF_SYSTEMOFF_Pos;
++        __DSB();
++    }
+ 
+     // It is not supposed to enter here, but jlink debug mode it can be entered, at most is not normal hibernation just
+     // jlink connection, power consumption will rise, and hibernation will also be stuck in this step.
+@@ -452,12 +495,14 @@ static void system_off_enter(void) {
+ /**
+  *@brief :Detection of wake-up source
+  */
+-static void check_wakeup_src(void) {
+-    sd_power_reset_reason_get(&m_reset_source);
+-    sd_power_reset_reason_clr(m_reset_source);
++static void check_wakeup_src(bool fast_field_wake) {
++    if (!fast_field_wake) {
++        sd_power_reset_reason_get(&m_reset_source);
++        sd_power_reset_reason_clr(m_reset_source);
+ 
+-    sd_power_gpregret_get(1, &m_gpregret_val);
+-    sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
++        sd_power_gpregret_get(1, &m_gpregret_val);
++        sd_power_gpregret_clr(1, GPREGRET_CLEAR_VALUE_DEFAULT);
++    }
+ 
+ 
+     /*
+@@ -518,14 +563,19 @@ static void check_wakeup_src(void) {
+         // It is currently the wake-up system of the emulation card event, we can make the strong lights on the field first
+         TAG_FIELD_LED_ON();
+ 
+-        uint8_t animation_config = settings_get_animation_config();
+-        if (animation_config == SettingsAnimationModeFull) {
+-            // In the case of field wake-up, only one round of RGB is swept as the power-on animation
+-            rgb_marquee_sweep_to(color, !dir, dir ? slot : 7 - slot);
+-        } else if (animation_config == SettingsAnimationModeSymmetric) {
+-            rgb_marquee_symmetric_out(color, slot);
+-        } else {
++        if (fast_field_wake) {
++            // Skip blocking marquee animations on fast field wakeup so tag emulation stays immediate
+             set_slot_light_color(color);
++        } else {
++            uint8_t animation_config = settings_get_animation_config();
++            if (animation_config == SettingsAnimationModeFull) {
++                // In the case of field wake-up, only one round of RGB is swept as the power-on animation
++                rgb_marquee_sweep_to(color, !dir, dir ? slot : 7 - slot);
++            } else if (animation_config == SettingsAnimationModeSymmetric) {
++                rgb_marquee_symmetric_out(color, slot);
++            } else {
++                set_slot_light_color(color);
++            }
+         }
+         light_up_by_slot();
+ 
+@@ -778,187 +828,808 @@ static void offline_status_blink_color(uint8_t blink_color) {
+     set_slot_light_color(color);
+ }
+ 
+-static void offline_status_error(void) {
+-    offline_status_blink_color(RGB_RED);
++static nfc_tag_14a_coll_res_entity_t *get_hf_coll_res_by_type(tag_specific_type_t type) {
++    tag_data_buffer_t *buffer = get_buffer_by_tag_type(type);
++    if (buffer == NULL) {
++        return NULL;
++    }
++    switch (type) {
++        case TAG_TYPE_MIFARE_Mini:
++        case TAG_TYPE_MIFARE_1024:
++        case TAG_TYPE_MIFARE_2048:
++        case TAG_TYPE_MIFARE_4096:
++            return &(((nfc_tag_mf1_information_t *)buffer->buffer)->res_coll);
++        case TAG_TYPE_NTAG_210:
++        case TAG_TYPE_NTAG_212:
++        case TAG_TYPE_NTAG_213:
++        case TAG_TYPE_NTAG_215:
++        case TAG_TYPE_NTAG_216:
++        case TAG_TYPE_MF0ICU1:
++        case TAG_TYPE_MF0ICU2:
++        case TAG_TYPE_MF0UL11:
++        case TAG_TYPE_MF0UL21:
++            return &(((nfc_tag_mf0_ntag_information_t *)buffer->buffer)->res_coll);
++        default:
++            return NULL;
++    }
+ }
+ 
+-static void offline_status_ok(void) {
+-    offline_status_blink_color(RGB_GREEN);
++static void write_offline_slot_nick(uint8_t slot, tag_sense_type_t sense, const char *prefix, const uint8_t *uid, size_t uid_len, char suffix) {
++    static const char HEX_DIGITS[] = "0123456789ABCDEF";
++    uint8_t nick_buffer[36] = {0};
++    size_t pos = 0;
++
++    while (prefix[pos] != '\0' && pos < 32) {
++        nick_buffer[1 + pos] = (uint8_t)prefix[pos];
++        pos++;
++    }
++    for (size_t i = 0; i < uid_len && (pos + 2) <= 32; i++) {
++        nick_buffer[1 + pos++] = (uint8_t)HEX_DIGITS[(uid[i] >> 4) & 0x0F];
++        nick_buffer[1 + pos++] = (uint8_t)HEX_DIGITS[uid[i] & 0x0F];
++    }
++    if (suffix != '\0' && pos < 32) {
++        nick_buffer[1 + pos++] = (uint8_t)suffix;
++    }
++    nick_buffer[0] = (uint8_t)pos;
++
++    fds_slot_record_map_t map_info;
++    get_fds_map_by_slot_sense_type_for_nick(slot, sense, &map_info);
++    fds_write_sync(map_info.id, map_info.key, sizeof(nick_buffer), nick_buffer);
+ }
+ 
+-static void btn_fn_copy_lf(uint8_t slot, tag_specific_type_t type) {
+-    tag_data_buffer_t *buffer = get_buffer_by_tag_type(type);
+-    if (buffer == NULL) {
+-        // empty HF slot, nothing to do
++// ===== Offline smart clone, bound to the "clone UID" button function =====
++//
++// Long press with a card on the reader:
++//   1. scan the card and compare it with the UIDs stored in the eight slots,
++//   2. new card: write the UID to the first free slot and persist it at once,
++//   3. MIFARE Classic: look for default keys and for keys already stored in the other
++//      slots, then dump every sector those keys open,
++//   4. sectors that stay locked switch the slot to detection mode, so the next reader
++//      session is logged and the remaining keys can be recovered on the host.
++//
++// The nickname is the status record shared with the host:
++//   HF-<uid>   complete (or the card type has nothing more to copy)
++//   HF-<uid>~  some sectors dumped, detection mode on
++//   HF-<uid>?  UID only, detection mode on
++
++#define SMART_DICT_MAX              48
++#define SMART_QUICK_DICT_SMALL      8
++#define SMART_QUICK_DICT_LARGE      4
++#define SMART_FULL_DICT_SECTORS     2
++#define SMART_STAGE_ABORTED         0xFF
++#define SMART_NICK_PARTIAL          '~'
++#define SMART_NICK_DETECT           '?'
++
++typedef struct {
++    uint8_t key_a[6];
++    uint8_t key_b[6];
++    uint8_t access[4];
++    uint8_t have_a : 1;
++    uint8_t have_b : 1;
++    uint8_t have_ac : 1;
++    uint8_t data_complete : 1;
++} smart_mf1_sector_t;
++
++typedef enum {
++    SMART_CLONE_NO_TAG,
++    SMART_CLONE_SLOTS_FULL,
++    SMART_CLONE_FAILED,
++    SMART_CLONE_DUP,
++    SMART_CLONE_COMPLETE,
++    SMART_CLONE_PARTIAL,
++    SMART_CLONE_DETECT,
++    SMART_CLONE_TAG_LOST,
++    SMART_CLONE_ABORTED,
++} smart_clone_result_t;
++
++// Keys that ship on blank cards, in the order they are met in the field.
++static const uint8_t m_smart_default_keys[][6] = {
++    {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},  // NXP transport default
++    {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5},  // MAD / default key A
++    {0xD3, 0xF7, 0xF3, 0xF7, 0xF3, 0xF7},  // NDEF
++    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
++    {0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5},  // default key B
++    {0x4D, 0x3A, 0x99, 0xC3, 0x51, 0xDD},  // NDEF
++    {0x1A, 0x98, 0x2C, 0x7E, 0x45, 0x9A},  // NDEF
++    {0xAA, 0xFF, 0x48, 0x9B, 0x94, 0xF8},
++    {0x71, 0x4C, 0x5C, 0x88, 0x6E, 0x97},
++    {0x58, 0x7E, 0xE5, 0xF9, 0x35, 0x0F},
++    {0xA0, 0x47, 0x8C, 0xC3, 0x90, 0x91},
++    {0x5C, 0xAD, 0x78, 0xF8, 0xBA, 0x12},
++    {0xE9, 0x81, 0x06, 0xE2, 0x9A, 0x3E},
++    {0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
++    {0x11, 0x22, 0x33, 0x44, 0x55, 0x66},
++    {0x12, 0x34, 0x56, 0x12, 0x34, 0x56},
++    {0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5},
++    {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5},
++    {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB},
++    {0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A},
++};
++
++static picc_14a_tag_t m_smart_card;    // the card this clone is about
++static picc_14a_tag_t m_smart_probe;   // scratch for re-selecting the card
++static uint8_t m_smart_dict[SMART_DICT_MAX][6];
++static uint8_t m_smart_dict_len = 0;
++static smart_mf1_sector_t m_smart_sectors[40];
++static uint8_t m_smart_sector_count = 0;
++static uint8_t m_smart_session_type = 0xFF;    // key type the card is authenticated with
++static uint8_t m_smart_session_sector = 0xFF;  // sector that authentication is valid for
++static uint32_t m_smart_steps = 0;
++
++static void smart_clone_leds_off(void) {
++    rgb_marquee_stop();
++    uint32_t *led_pins = hw_get_led_array();
++    for (int i = 0; i < RGB_LIST_NUM; i++) {
++        nrf_gpio_pin_clear(led_pins[i]);
++    }
++}
++
++// Chase a single LED so the user can tell the clone is still working on the card.
++static void smart_clone_progress(uint8_t color, uint32_t step) {
++    static uint32_t last_step;
++    if (step == last_step) {
+         return;
+     }
+-    size_t size = 0;
+-    uint8_t id_buffer[16] = {0x00};
+-    uint8_t status = STATUS_LF_TAG_NO_FOUND;
+-    uint8_t *data = NULL;
++    last_step = step;
++    uint32_t *led_pins = hw_get_led_array();
++    for (int i = 0; i < RGB_LIST_NUM; i++) {
++        nrf_gpio_pin_clear(led_pins[i]);
++    }
++    set_slot_light_color(color);
++    nrf_gpio_pin_set(led_pins[step % RGB_LIST_NUM]);
++}
++
++static void offline_status_blink(uint8_t color, uint8_t times) {
++    while (times-- > 0) {
++        offline_status_blink_color(color);
++    }
++}
++
++// Pressing any button while a clone is running stops it; whatever was read so far is kept.
++static bool smart_clone_cancelled(void) {
++    return m_is_a_btn_press || m_is_b_btn_press;
++}
++
++static bool smart_is_mifare_type(tag_specific_type_t type) {
++    return type == TAG_TYPE_MIFARE_Mini || type == TAG_TYPE_MIFARE_1024 ||
++           type == TAG_TYPE_MIFARE_2048 || type == TAG_TYPE_MIFARE_4096;
++}
++
++static tag_specific_type_t smart_mifare_type_from_sak(uint8_t sak) {
++    switch (sak) {
++        case 0x09:
++            return TAG_TYPE_MIFARE_Mini;
++        case 0x08:
++            return TAG_TYPE_MIFARE_1024;
++        case 0x18:
++            return TAG_TYPE_MIFARE_4096;
++        default:
++            return TAG_TYPE_UNDEFINED;
++    }
++}
++
++static uint8_t mf1_sector_count(tag_specific_type_t type) {
+     switch (type) {
+-        case TAG_TYPE_HID_PROX:
+-            status = scan_hidprox(id_buffer, 0);
+-            size = LF_HIDPROX_TAG_ID_SIZE;
+-            data = id_buffer;
+-            break;
+-        case TAG_TYPE_IOPROX:
+-            status = scan_ioprox(id_buffer, 0);
+-            size = LF_IOPROX_TAG_ID_SIZE;
+-            data = id_buffer;
+-            break;
+-        case TAG_TYPE_EM410X:
+-        case TAG_TYPE_EM410X_ELECTRA: {
+-            status = scan_em410x(id_buffer);
+-            tag_specific_type_t detected_type = (id_buffer[0] << 8) | id_buffer[1];
+-            tag_specific_type_t new_type =
+-                detected_type == TAG_TYPE_EM410X_ELECTRA ? TAG_TYPE_EM410X_ELECTRA : TAG_TYPE_EM410X;
+-
+-            // If we read Electra but the slot was classic (or vice versa), switch slot type automatically.
+-            if (new_type != type) {
+-                tag_emulation_change_type(slot, new_type);
+-                type = new_type;
+-            }
++        case TAG_TYPE_MIFARE_Mini:
++            return 5;
++        case TAG_TYPE_MIFARE_1024:
++            return 16;
++        case TAG_TYPE_MIFARE_2048:
++            return 32;
++        case TAG_TYPE_MIFARE_4096:
++            return 40;
++        default:
++            return 0;
++    }
++}
+ 
+-            size = (new_type == TAG_TYPE_EM410X_ELECTRA) ? LF_EM410X_ELECTRA_TAG_ID_SIZE : LF_EM410X_TAG_ID_SIZE;
+-            data = id_buffer + 2;  // skip tag type
+-            break;
++static uint8_t mf1_sector_first_block(uint8_t sector) {
++    return sector < 32 ? (uint8_t)(sector * 4) : (uint8_t)(128 + (sector - 32) * 16);
++}
++
++static uint8_t mf1_sector_block_count(uint8_t sector) {
++    return sector < 32 ? 4 : 16;
++}
++
++// NXP MF1S50YYX access bits, same bit layout as the emulator's GetAccessCondition():
++// C1x is true in byte 7 high nibble, C2x in byte 8 low nibble and C3x in byte 8 high
++// nibble; the inverted copies live in byte 6 (C1/C2) and byte 7 low nibble (C3). The
++// access value weighs C3 highest, like abTrailerAccessConditions expects. A trailer
++// that fails the inverted-copy check was misread.
++static bool mf1_decode_access(const uint8_t *acs, uint8_t access[4]) {
++    for (uint8_t i = 0; i < 3; i++) {
++        uint8_t c1 = (acs[1] >> (4 + i)) & 1;
++        uint8_t c2 = (acs[2] >> i) & 1;
++        uint8_t c3 = (acs[2] >> (4 + i)) & 1;
++        if (((acs[0] >> i) & 1) == c1 || ((acs[0] >> (4 + i)) & 1) == c2 || ((acs[1] >> i) & 1) == c3) {
++            return false;
+         }
+-        case TAG_TYPE_VIKING:
+-            status = scan_viking(id_buffer);
+-            size = LF_VIKING_TAG_ID_SIZE;
+-            data = id_buffer;
+-            break;
+-        case TAG_TYPE_JABLOTRON:
+-            status = scan_jablotron(id_buffer);
+-            size = LF_JABLOTRON_TAG_ID_SIZE;
+-            data = id_buffer;
+-            break;
+-        default:
+-            NRF_LOG_ERROR("Unsupported LF tag type")
+-            offline_status_error();
++        access[i] = (uint8_t)((c3 << 2) | (c2 << 1) | c1);
++    }
++    uint8_t c1 = (acs[1] >> 7) & 1;
++    uint8_t c2 = (acs[2] >> 3) & 1;
++    uint8_t c3 = (acs[2] >> 7) & 1;
++    if (((acs[0] >> 3) & 1) == c1 || ((acs[0] >> 7) & 1) == c2 || ((acs[1] >> 3) & 1) == c3) {
++        return false;
+     }
++    access[3] = (uint8_t)((c3 << 2) | (c2 << 1) | c1);
++    return true;
++}
+ 
+-    if (status == STATUS_LF_TAG_OK) {
+-        memcpy(buffer->buffer, data, size);
+-        tag_emulation_load_by_buffer(type, false);
+-        NRF_LOG_INFO("Offline lf tag copied")
++// Data blocks: every condition but 101, 011 and 111 can be read with key A, every one but 111 with key B.
++static bool mf1_key_reads_block(const uint8_t *access, uint8_t key_index) {
++    return key_index == 0 ? *access < 5 : *access != 7;
++}
+ 
+-        char *nick = "cloned";
+-        uint8_t nick_buffer[36];
+-        nick_buffer[0] = strlen(nick);
+-        memcpy(nick_buffer + 1, nick, nick_buffer[0]);
++// Sector trailer: the access bits can always be read with key A, and key B is only
++// readable (with key A) while it is not used as a key itself.
++static bool mf1_trailer_exposes_key_b(uint8_t access) {
++    return access == 0 || access == 2 || access == 4;
++}
+ 
+-        fds_slot_record_map_t map_info;
+-        get_fds_map_by_slot_sense_type_for_nick(slot, TAG_SENSE_LF, &map_info);
+-        fds_write_sync(map_info.id, map_info.key, sizeof(nick_buffer), nick_buffer);
+-        offline_status_ok();
+-    } else {
+-        NRF_LOG_INFO("No lf tag found");
+-        offline_status_error();
++static bool smart_key_is_blank(const uint8_t *key) {
++    uint8_t nonzero = 0;
++    uint8_t unfilled = 0;
++    for (uint8_t i = 0; i < 6; i++) {
++        nonzero |= key[i];
++        unfilled |= (uint8_t)~key[i];
+     }
++    return nonzero == 0 || unfilled == 0;
+ }
+ 
+-static void btn_fn_copy_hf(uint8_t slot, tag_specific_type_t type) {
++static void smart_dict_add(const uint8_t *key) {
++    if (smart_key_is_blank(key)) {
++        return;
++    }
++    for (uint8_t i = 0; i < m_smart_dict_len; i++) {
++        if (memcmp(m_smart_dict[i], key, 6) == 0) {
++            return;
++        }
++    }
++    if (m_smart_dict_len < SMART_DICT_MAX) {
++        memcpy(m_smart_dict[m_smart_dict_len], key, 6);
++        m_smart_dict_len++;
++    }
++}
++
++static void smart_dict_reset(void) {
++    m_smart_dict_len = 0;
++    // Insert the built-in list directly: the blank check in smart_dict_add must not
++    // swallow FFFFFFFFFFFFFF and 000000000000, which fresh factory cards really use.
++    for (uint8_t i = 0; i < ARRAY_SIZE(m_smart_default_keys); i++) {
++        memcpy(m_smart_dict[m_smart_dict_len], m_smart_default_keys[i], 6);
++        m_smart_dict_len++;
++    }
++}
++
++// A key that opened one sector is tried first on the next one: cards rarely use many different keys.
++static void smart_dict_prioritize(uint8_t index) {
++    uint8_t key[6];
++    if (index == 0 || index >= m_smart_dict_len) {
++        return;
++    }
++    memcpy(key, m_smart_dict[index], sizeof(key));
++    memmove(m_smart_dict[1], m_smart_dict[0], (size_t)index * 6);
++    memcpy(m_smart_dict[0], key, sizeof(key));
++}
++
++// Learn from the cards already stored in the device: keys of one building usually open its other cards too.
++static void smart_dict_harvest_slot(tag_specific_type_t type) {
+     tag_data_buffer_t *buffer = get_buffer_by_tag_type(type);
+     if (buffer == NULL) {
+-        // empty HF slot, nothing to do
+         return;
+     }
++    nfc_tag_mf1_information_t *info = (nfc_tag_mf1_information_t *)buffer->buffer;
++    uint8_t sectors = mf1_sector_count(type);
++    for (uint8_t sector = 0; sector < sectors; sector++) {
++        uint8_t trailer = mf1_sector_first_block(sector) + mf1_sector_block_count(sector) - 1;
++        smart_dict_add(&info->memory[trailer][0]);
++        smart_dict_add(&info->memory[trailer][10]);
++    }
++}
+ 
+-    uint8_t status = 0;
+-    nfc_tag_14a_coll_res_entity_t *antres = NULL;
+-    switch (type) {
+-        case TAG_TYPE_MIFARE_Mini:
+-        case TAG_TYPE_MIFARE_1024:
+-        case TAG_TYPE_MIFARE_2048:
+-        case TAG_TYPE_MIFARE_4096: {
+-            nfc_tag_mf1_information_t *p_info = (nfc_tag_mf1_information_t *)buffer->buffer;
+-            antres = &(p_info->res_coll);
++// Authenticate one block of the scanned card. The card is selected again for every attempt,
++// and its UID is checked so a second card in the field is never mistaken for it.
++static uint16_t smart_clone_auth(uint8_t block, uint8_t key_type, const uint8_t *key) {
++    uint16_t status = STATUS_HF_TAG_NO;
++    for (uint8_t attempt = 0; attempt < 3; attempt++) {
++        bsp_wdt_feed();
++        status = pcd_14a_reader_scan_auto(&m_smart_probe);
++        if (status == STATUS_HF_TAG_OK &&
++            (m_smart_probe.uid_len != m_smart_card.uid_len ||
++             memcmp(m_smart_probe.uid, m_smart_card.uid, m_smart_card.uid_len) != 0)) {
++            status = STATUS_HF_TAG_NO;
++        }
++        if (status == STATUS_HF_TAG_OK) {
++            status = pcd_14a_reader_mf1_auth(&m_smart_probe, key_type, block, (uint8_t *)key);
+             break;
+         }
++        // Let the card power up cleanly before trying to find it again.
++        pcd_14a_reader_reset();
++        pcd_14a_reader_antenna_on();
++        bsp_delay_ms(30);
++    }
++    return status;
++}
+ 
+-        case TAG_TYPE_NTAG_210:
+-        case TAG_TYPE_NTAG_212:
+-        case TAG_TYPE_NTAG_213:
+-        case TAG_TYPE_NTAG_215:
+-        case TAG_TYPE_NTAG_216:
+-        case TAG_TYPE_MF0ICU1:
+-        case TAG_TYPE_MF0ICU2:
+-        case TAG_TYPE_MF0UL11:
+-        case TAG_TYPE_MF0UL21: {
+-            nfc_tag_mf0_ntag_information_t *p_info = (nfc_tag_mf0_ntag_information_t *)buffer->buffer;
+-            antres = &(p_info->res_coll);
+-            break;
++// Consecutive reads inside one sector share the authentication of the card.
++static uint16_t smart_mf1_auth_session(uint8_t sector, uint8_t block, uint8_t key_index) {
++    if (m_smart_session_type == key_index && m_smart_session_sector == sector) {
++        return STATUS_HF_TAG_OK;
++    }
++    m_smart_session_type = 0xFF;
++    const smart_mf1_sector_t *sec = &m_smart_sectors[sector];
++    uint16_t status = smart_clone_auth(block, key_index == 0 ? PICC_AUTHENT1A : PICC_AUTHENT1B,
++                                       key_index == 0 ? sec->key_a : sec->key_b);
++    if (status == STATUS_HF_TAG_OK) {
++        m_smart_session_type = key_index;
++        m_smart_session_sector = sector;
++    }
++    return status;
++}
++
++// Try the dictionary on both keys of a sector trailer.
++static uint8_t smart_mf1_find_keys(uint8_t sector, uint8_t trailer) {
++    smart_mf1_sector_t *sec = &m_smart_sectors[sector];
++    // The first sectors get the whole dictionary. A card that uses custom keys there most
++    // likely uses them everywhere, so the remaining sectors only get the common ones.
++    uint8_t dict_len = m_smart_dict_len;
++    if (sector >= SMART_FULL_DICT_SECTORS) {
++        dict_len = MIN(dict_len, m_smart_sector_count > 16 ? SMART_QUICK_DICT_LARGE : SMART_QUICK_DICT_SMALL);
++    }
++
++    for (uint8_t key_index = 0; key_index < 2; key_index++) {
++        if ((key_index == 0 && sec->have_a) || (key_index == 1 && sec->have_b)) {
++            continue;
+         }
+-        default:
+-            NRF_LOG_ERROR("Unsupported HF tag type")
+-            offline_status_error();
++        uint8_t key_type = key_index == 0 ? PICC_AUTHENT1A : PICC_AUTHENT1B;
++        for (uint8_t i = 0; i < dict_len; i++) {
++            if (smart_clone_cancelled()) {
++                return SMART_STAGE_ABORTED;
++            }
++            smart_clone_progress(RGB_CYAN, m_smart_steps++);
++            uint16_t status = smart_clone_auth(trailer, key_type, m_smart_dict[i]);
++            if (status == STATUS_HF_TAG_NO) {
++                return STATUS_HF_TAG_NO;
++            }
++            if (status == STATUS_HF_TAG_OK) {
++                memcpy(key_index == 0 ? sec->key_a : sec->key_b, m_smart_dict[i], 6);
++                if (key_index == 0) {
++                    sec->have_a = 1;
++                } else {
++                    sec->have_b = 1;
++                }
++                smart_dict_prioritize(i);
++                break;
++            }
++        }
++    }
++    return STATUS_HF_TAG_OK;
++}
++
++// Dump the card into the data buffer of the active slot, as far as the found keys reach.
++static uint8_t smart_mf1_dump(void) {
++    tag_data_buffer_t *buffer = get_buffer_by_tag_type(TAG_TYPE_MIFARE_4096);
++    if (buffer == NULL) {
++        return STATUS_HF_TAG_NO;
++    }
++    nfc_tag_mf1_information_t *info = (nfc_tag_mf1_information_t *)buffer->buffer;
++    uint8_t trailer[16];
++    uint8_t block[16];
++
++    memset(m_smart_sectors, 0, sizeof(m_smart_sectors));
++    m_smart_session_type = 0xFF;
++
++    for (uint8_t sector = 0; sector < m_smart_sector_count; sector++) {
++        smart_mf1_sector_t *sec = &m_smart_sectors[sector];
++        uint8_t first = mf1_sector_first_block(sector);
++        uint8_t block_count = mf1_sector_block_count(sector);
++        uint8_t trailer_no = (uint8_t)(first + block_count - 1);
++
++        uint8_t stage = smart_mf1_find_keys(sector, trailer_no);
++        if (stage != STATUS_HF_TAG_OK) {
++            return stage;
++        }
++
++        // Start from what the slot already holds: a re-run that fails to authenticate a
++        // sector must not overwrite its previously saved trailer with factory data. On a
++        // freshly prepared slot this is the factory trailer, same as before.
++        memcpy(trailer, info->memory[trailer_no], NFC_TAG_MF1_DATA_SIZE);
++        sec->data_complete = 1;
++        for (uint8_t key_index = 0; key_index < 2 && sec->have_ac == 0; key_index++) {
++            if (((key_index == 0) && sec->have_a == 0) || ((key_index == 1) && sec->have_b == 0)) {
++                continue;
++            }
++            if (smart_clone_cancelled()) {
++                return SMART_STAGE_ABORTED;
++            }
++            uint16_t status = smart_mf1_auth_session(sector, trailer_no, key_index);
++            if (status == STATUS_HF_TAG_NO) {
++                return status;
++            }
++            if (status != STATUS_HF_TAG_OK) {
++                continue;
++            }
++            status = pcd_14a_reader_mf1_read(trailer_no, block);
++            bsp_wdt_feed();
++            if (status != STATUS_HF_TAG_OK) {
++                m_smart_session_type = 0xFF;
++                continue;
++            }
++            if (!mf1_decode_access(&block[6], sec->access)) {
++                m_smart_session_type = 0xFF;
++                continue;
++            }
++            // The trailer read only informs the access bits: key A always comes back as
++            // zeros and a hidden key B likewise, so the key slots keep their seeded
++            // values (the ones the slot already holds, or factory defaults).
++            memcpy(&trailer[6], &block[6], 4);
++            sec->have_ac = 1;
++            // When the access bits expose key B the card returns its true value, zeros
++            // included: a card using 000000000000 is legal, and an exposed FFFFFFFFFFFF
++            // key is the transport-configuration key. Both must be kept, else such cards
++            // would never count as complete.
++            if (key_index == 0 && mf1_trailer_exposes_key_b(sec->access[3])) {
++                memcpy(sec->key_b, &block[10], 6);
++                sec->have_b = 1;
++                smart_dict_add(sec->key_b);
++            }
+             break;
++        }
++
++        for (uint8_t i = 0; i < block_count - 1; i++) {
++            // The 16-block sectors of a 4K card share three access conditions over five blocks each.
++            uint8_t access_index = block_count == 16 ? MIN(i / 5, 2) : i;
++            // A block that cannot be read at all on the real card has nothing worth copying.
++            if (sec->have_ac && sec->access[access_index] == 7) {
++                continue;
++            }
++            bool read = false;
++            for (uint8_t key_index = 0; key_index < 2 && !read; key_index++) {
++                bool has_key = key_index == 0 ? sec->have_a : sec->have_b;
++                if (!has_key || (sec->have_ac && !mf1_key_reads_block(&sec->access[access_index], key_index))) {
++                    continue;
++                }
++                if (smart_clone_cancelled()) {
++                    return SMART_STAGE_ABORTED;
++                }
++                smart_clone_progress(RGB_CYAN, m_smart_steps++);
++                uint16_t status = smart_mf1_auth_session(sector, (uint8_t)(first + i), key_index);
++                if (status == STATUS_HF_TAG_NO) {
++                    return status;
++                }
++                if (status != STATUS_HF_TAG_OK) {
++                    continue;
++                }
++                status = pcd_14a_reader_mf1_read((uint8_t)(first + i), block);
++                bsp_wdt_feed();
++                if (status == STATUS_HF_TAG_OK) {
++                    memcpy(info->memory[first + i], block, NFC_TAG_MF1_DATA_SIZE);
++                    read = true;
++                } else {
++                    m_smart_session_type = 0xFF;
++                }
++            }
++            if (!read) {
++                sec->data_complete = 0;
++            }
++        }
++
++        // A read trailer never shows key A, so the one from the dictionary is put back in.
++        if (sec->have_a) {
++            memcpy(trailer, sec->key_a, 6);
++        }
++        if (sec->have_b) {
++            memcpy(&trailer[10], sec->key_b, 6);
++        }
++        memcpy(info->memory[trailer_no], trailer, NFC_TAG_MF1_DATA_SIZE);
++    }
++    return STATUS_HF_TAG_OK;
++}
++
++static uint8_t smart_mf1_complete_sectors(void) {
++    uint8_t count = 0;
++    for (uint8_t sector = 0; sector < m_smart_sector_count; sector++) {
++        const smart_mf1_sector_t *sec = &m_smart_sectors[sector];
++        if (sec->have_a && sec->have_b && sec->have_ac && sec->data_complete) {
++            count++;
++        }
++    }
++    return count;
++}
++
++// Reset a slot to factory data of the card type and give it the UID of the scanned card.
++static bool smart_prepare_hf_slot(uint8_t slot, tag_specific_type_t type) {
++    tag_emulation_change_type(slot, type);
++    if (!tag_emulation_factory_data(slot, type)) {
++        return false;
+     }
++    tag_emulation_slot_set_enable(slot, TAG_SENSE_HF, true);
+ 
++    nfc_tag_14a_coll_res_entity_t *antres = get_hf_coll_res_by_type(type);
+     if (antres == NULL) {
+-        return;
++        return true;
++    }
++    size_t copy_ats = m_smart_card.ats_len <= sizeof(antres->ats.data) ? m_smart_card.ats_len : sizeof(antres->ats.data);
++    antres->size = (nfc_tag_14a_uid_size)m_smart_card.uid_len;
++    memcpy(antres->uid, m_smart_card.uid, m_smart_card.uid_len);
++    memcpy(antres->atqa, m_smart_card.atqa, sizeof(antres->atqa));
++    antres->sak[0] = m_smart_card.sak;
++    antres->ats.length = (uint8_t)copy_ats;
++    if (copy_ats > 0) {
++        memcpy(antres->ats.data, m_smart_card.ats, copy_ats);
+     }
+ 
+-    pcd_14a_reader_antenna_on();
+-    bsp_delay_ms(8);
+-    // select a tag
+-    picc_14a_tag_t tag;
++    if (smart_is_mifare_type(type)) {
++        // Block 0 mirrors the UID until the real block has been read from the card.
++        // Real layout: [UID][BCC (4-byte UID only)][SAK][ATQA][manufacturer data]. A
++        // 7-byte UID carries no BCC at all — the per-level BCC only exists in the
++        // anticollision frames and the silicon derives it on the fly.
++        tag_data_buffer_t *buffer = get_buffer_by_tag_type(type);
++        uint8_t block0[16] = {0};
++        size_t pos = m_smart_card.uid_len;
++        memcpy(block0, m_smart_card.uid, m_smart_card.uid_len);
++        if (m_smart_card.uid_len == 4) {
++            block0[pos++] = m_smart_card.uid[0] ^ m_smart_card.uid[1] ^ m_smart_card.uid[2] ^ m_smart_card.uid[3];
++        }
++        block0[pos++] = m_smart_card.sak;
++        block0[pos++] = m_smart_card.atqa[0];
++        block0[pos++] = m_smart_card.atqa[1];
++        if (buffer != NULL) {
++            memcpy(((nfc_tag_mf1_information_t *)buffer->buffer)->memory[0], block0, NFC_TAG_MF1_DATA_SIZE);
++        }
++    }
++    return true;
++}
+ 
+-    status = pcd_14a_reader_scan_auto(&tag);
+-    pcd_14a_reader_antenna_off();
+-    if (status == STATUS_HF_TAG_OK) {
+-        // copy uid
+-        antres->size = tag.uid_len;
+-        memcpy(antres->uid, tag.uid, tag.uid_len);
+-        // copy atqa
+-        memcpy(antres->atqa, tag.atqa, 2);
+-        // copy sak
+-        antres->sak[0] = tag.sak;
+-        // copy ats
+-        antres->ats.length = tag.ats_len;
+-        memcpy(antres->ats.data, tag.ats, tag.ats_len);
+-        NRF_LOG_INFO("Offline HF uid copied")
+-
+-        char *nick = "cloned";
+-        uint8_t nick_buffer[36];
+-        nick_buffer[0] = strlen(nick);
+-        memcpy(nick_buffer + 1, nick, nick_buffer[0]);
+-
+-        fds_slot_record_map_t map_info;
+-        get_fds_map_by_slot_sense_type_for_nick(slot, TAG_SENSE_HF, &map_info);
+-        fds_write_sync(map_info.id, map_info.key, sizeof(nick_buffer), nick_buffer);
+-        offline_status_ok();
+-    } else {
+-        NRF_LOG_INFO("No HF tag found");
+-        offline_status_error();
++static void smart_prepare_lf_slot(uint8_t slot, tag_specific_type_t lf_type, const uint8_t *lf_id, size_t lf_id_size) {
++    tag_emulation_change_type(slot, lf_type);
++    tag_emulation_factory_data(slot, lf_type);
++    tag_emulation_slot_set_enable(slot, TAG_SENSE_LF, true);
++    tag_data_buffer_t *buf = get_buffer_by_tag_type(lf_type);
++    if (buf != NULL) {
++        memcpy(buf->buffer, lf_id, lf_id_size);
++        tag_emulation_load_by_buffer(lf_type, false);
+     }
+ }
+ 
+-// fast detect a 14a tag uid to sim
+-static void btn_fn_copy_ic_uid(void) {
+-    // get 14a tag res buffer;
+-    uint8_t slot_now = tag_emulation_get_slot();
+-    tag_slot_specific_type_t tag_types;
+-    tag_emulation_get_specific_types_by_slot(slot_now, &tag_types);
++// A stored card is only touched again when its nickname says the clone was left incomplete.
++static bool smart_slot_needs_completion(uint8_t slot) {
++    uint8_t buffer[36];
++    fds_slot_record_map_t map_info;
++    get_fds_map_by_slot_sense_type_for_nick(slot, TAG_SENSE_HF, &map_info);
++    uint16_t length = sizeof(buffer);
++    if (!fds_read_sync(map_info.id, map_info.key, &length, buffer) || length < 2 || buffer[0] == 0 || buffer[0] > 32) {
++        return false;
++    }
++    uint8_t last = buffer[buffer[0]];
++    return last == SMART_NICK_PARTIAL || last == SMART_NICK_DETECT;
++}
++
++// Store an HF card in its slot: UID first, then as much of the card as the dictionary opens.
++static smart_clone_result_t smart_clone_card(uint8_t slot, tag_specific_type_t card_type, bool is_mifare, bool keep_data) {
++    if (!keep_data && !smart_prepare_hf_slot(slot, card_type)) {
++        // Leave no half-configured slot behind.
++        tag_emulation_delete_data(slot, TAG_SENSE_HF);
++        tag_emulation_save();
++        return SMART_CLONE_FAILED;
++    }
++
++    // The UID goes to Flash right away, so it survives even if the card is taken away now.
++    write_offline_slot_nick(slot, TAG_SENSE_HF, "HF-", m_smart_card.uid, m_smart_card.uid_len,
++                            is_mifare ? SMART_NICK_DETECT : '\0');
++    tag_emulation_save();
++
++    smart_clone_result_t result = SMART_CLONE_COMPLETE;
++    if (is_mifare) {
++        m_smart_sector_count = mf1_sector_count(card_type);
++        pcd_14a_reader_reset();
++        pcd_14a_reader_antenna_on();
++        bsp_delay_ms(8);
++        uint8_t stage = smart_mf1_dump();
++        pcd_14a_reader_antenna_off();
++        bsp_wdt_feed();
+ 
+-    bool is_in_reader_mode = get_device_mode() == DEVICE_MODE_READER;
+-    // first, we need switch to reader mode.
+-    if (!is_in_reader_mode) {
+-        // enter reader mode
++        uint8_t done = smart_mf1_complete_sectors();
++        bool all_read = (stage == STATUS_HF_TAG_OK) && (done == m_smart_sector_count);
++        if (!all_read && !keep_data) {
++            nfc_tag_mf1_detection_log_clear();
++        }
++        // Detection mode logs the authentications of the next reader session, which is what
++        // the host needs to recover the keys that stayed unknown.
++        nfc_tag_mf1_set_detection_enable(!all_read);
++        write_offline_slot_nick(slot, TAG_SENSE_HF, "HF-", m_smart_card.uid, m_smart_card.uid_len,
++                                all_read ? '\0' : (done > 0 ? SMART_NICK_PARTIAL : SMART_NICK_DETECT));
++        tag_emulation_save();
++
++        if (stage == SMART_STAGE_ABORTED) {
++            result = SMART_CLONE_ABORTED;
++        } else if (stage != STATUS_HF_TAG_OK) {
++            result = SMART_CLONE_TAG_LOST;
++        } else if (all_read) {
++            result = SMART_CLONE_COMPLETE;
++        } else {
++            result = done > 0 ? SMART_CLONE_PARTIAL : SMART_CLONE_DETECT;
++        }
++    }
++    return result;
++}
++
++static void btn_fn_smart_clone(void) {
++    static const char *result_names[] = {"no tag", "slots full", "failed", "duplicate", "complete",
++                                         "partial", "detect", "tag lost", "aborted"};
++    uint8_t slot_before = tag_emulation_get_slot();
++    bool was_in_reader_mode = (get_device_mode() == DEVICE_MODE_READER);
++    int8_t loaded = (int8_t)slot_before;  // slot whose data is in the RAM buffer
++    int8_t dup_slot = -1;
++    int8_t first_empty = -1;
++    int8_t target = -1;
++    bool lf_found = false;
++    uint8_t lf_raw[16] = {0};
++    tag_specific_type_t lf_type = TAG_TYPE_EM410X;
++    size_t lf_id_size = LF_EM410X_TAG_ID_SIZE;
++    smart_clone_result_t result = SMART_CLONE_NO_TAG;
++    uint8_t result_color = RGB_RED;
++    uint8_t result_blinks = 1;
++
++    m_smart_steps = 1;
++    smart_clone_leds_off();
++    if (!was_in_reader_mode) {
+         reader_mode_enter();
+         bsp_delay_ms(8);
+-        NRF_LOG_INFO("Start reader mode to offline copy.")
++    }
++    NRF_LOG_INFO("Offline smart clone started.");
++
++    // 1. Find the card, HF first and then LF.
++    pcd_14a_reader_reset();
++    pcd_14a_reader_antenna_on();
++    bsp_delay_ms(8);
++    bool hf_found = pcd_14a_reader_scan_auto(&m_smart_card) == STATUS_HF_TAG_OK &&
++                    m_smart_card.uid_len > 0 && m_smart_card.uid_len <= sizeof(m_smart_card.uid);
++    pcd_14a_reader_antenna_off();
++    bsp_wdt_feed();
++    if (!hf_found) {
++        if (scan_em410x(lf_raw) == STATUS_LF_TAG_OK) {
++            lf_found = true;
++            tag_specific_type_t detected = (tag_specific_type_t)((lf_raw[0] << 8) | lf_raw[1]);
++            lf_type = (detected == TAG_TYPE_EM410X_ELECTRA) ? TAG_TYPE_EM410X_ELECTRA : TAG_TYPE_EM410X;
++            lf_id_size = (lf_type == TAG_TYPE_EM410X_ELECTRA) ? LF_EM410X_ELECTRA_TAG_ID_SIZE : LF_EM410X_TAG_ID_SIZE;
++        }
++        bsp_wdt_feed();
++    }
++
++    tag_specific_type_t card_type = smart_mifare_type_from_sak(m_smart_card.sak);
++    bool is_mifare = hf_found && card_type != TAG_TYPE_UNDEFINED;
++    if (hf_found && !is_mifare) {
++        // Card types without sector keys can only be copied by their UID.
++        card_type = (m_smart_card.sak == 0x00 || m_smart_card.uid_len == 7) ? TAG_TYPE_NTAG_213 : TAG_TYPE_MIFARE_1024;
++    }
++
++    // 2. Walk the slots once: match the card against the stored UIDs, remember the first free
++    //    slot and learn the MIFARE keys that are already in the device.
++    if (hf_found || lf_found) {
++        smart_dict_reset();
++        for (uint8_t s = 0; s < TAG_MAX_SLOT_NUM; s++) {
++            bsp_wdt_feed();
++            tag_slot_specific_type_t st;
++            tag_emulation_get_specific_types_by_slot(s, &st);
++            if (first_empty < 0 && st.tag_hf == TAG_TYPE_UNDEFINED && st.tag_lf == TAG_TYPE_UNDEFINED) {
++                first_empty = (int8_t)s;
++            }
++            bool compare_uid = dup_slot < 0 &&
++                               ((hf_found && st.tag_hf != TAG_TYPE_UNDEFINED) ||
++                                (lf_found && (st.tag_lf == TAG_TYPE_EM410X || st.tag_lf == TAG_TYPE_EM410X_ELECTRA)));
++            bool harvest = is_mifare && smart_is_mifare_type(st.tag_hf);
++            if (!compare_uid && !harvest) {
++                continue;
++            }
++            if (loaded != (int8_t)s) {
++                tag_emulation_change_slot(s, false);  // brings the data of the slot into the RAM buffer
++                loaded = (int8_t)s;
++            }
++            if (compare_uid) {
++                if (hf_found) {
++                    nfc_tag_14a_coll_res_entity_t *antres = get_hf_coll_res_by_type(st.tag_hf);
++                    if (antres != NULL && antres->size == m_smart_card.uid_len &&
++                        memcmp(antres->uid, m_smart_card.uid, m_smart_card.uid_len) == 0) {
++                        dup_slot = (int8_t)s;
++                    }
++                } else {
++                    size_t existing = (st.tag_lf == TAG_TYPE_EM410X_ELECTRA) ? LF_EM410X_ELECTRA_TAG_ID_SIZE : LF_EM410X_TAG_ID_SIZE;
++                    tag_data_buffer_t *buf = get_buffer_by_tag_type(st.tag_lf);
++                    if (buf != NULL && existing == lf_id_size && memcmp(buf->buffer, lf_raw + 2, lf_id_size) == 0) {
++                        dup_slot = (int8_t)s;
++                    }
++                }
++            }
++            if (harvest) {
++                smart_dict_harvest_slot(st.tag_hf);
++            }
++        }
+     }
+ 
+-    btn_fn_copy_lf(slot_now, tag_types.tag_lf);
+-    btn_fn_copy_hf(slot_now, tag_types.tag_hf);
++    // 3. Decide where the card goes.
++    if (dup_slot >= 0) {
++        target = dup_slot;
++    } else if (hf_found || lf_found) {
++        if (first_empty >= 0) {
++            target = first_empty;
++        } else {
++            result = SMART_CLONE_SLOTS_FULL;
++        }
++    }
+ 
+-    // keep reader mode or exit reader mode.
+-    if (!is_in_reader_mode) {
++    // 4. Store it.
++    if (target >= 0) {
++        bool is_dup = (target == dup_slot);
++        result = SMART_CLONE_DUP;
++        if (loaded != target) {
++            tag_emulation_change_slot((uint8_t)target, false);
++            loaded = target;
++        }
++        if (lf_found) {
++            if (is_dup) {
++                tag_emulation_save();
++            } else {
++                smart_prepare_lf_slot((uint8_t)target, lf_type, lf_raw + 2, lf_id_size);
++                write_offline_slot_nick((uint8_t)target, TAG_SENSE_LF, "LF-", lf_raw + 2, lf_id_size, '\0');
++                tag_emulation_save();
++                result = SMART_CLONE_COMPLETE;
++            }
++        } else {
++            tag_slot_specific_type_t st;
++            tag_emulation_get_specific_types_by_slot((uint8_t)target, &st);
++            // A known card is only touched again when it was left incomplete, or when an
++            // older firmware stored it as a different card type.
++            bool same_type = (st.tag_hf == card_type);
++            bool needs_work = !is_dup || !same_type || (is_mifare && smart_slot_needs_completion((uint8_t)target));
++            if (needs_work) {
++                result = smart_clone_card((uint8_t)target, card_type, is_mifare, is_dup && same_type);
++            } else {
++                tag_emulation_save();
++            }
++        }
++    } else if (loaded != (int8_t)slot_before) {
++        // Nothing was stored, put the slot that was active before back in place.
++        tag_emulation_change_slot(slot_before, false);
++    }
++
++    if (!was_in_reader_mode) {
+         tag_mode_enter();
+     }
++
++    light_up_by_slot();
++    switch (result) {
++        case SMART_CLONE_DUP:
++            result_color = RGB_BLUE;
++            break;
++        case SMART_CLONE_COMPLETE:
++            result_color = RGB_GREEN;
++            break;
++        case SMART_CLONE_PARTIAL:
++            result_color = RGB_YELLOW;
++            break;
++        case SMART_CLONE_DETECT:
++            result_color = RGB_YELLOW;
++            result_blinks = 2;
++            break;
++        case SMART_CLONE_ABORTED:
++            result_color = RGB_MAGENTA;
++            break;
++        default:
++            result_color = RGB_RED;
++            break;
++    }
++    offline_status_blink(result_color, result_blinks);
++    light_up_by_slot();
++    NRF_LOG_INFO("Offline smart clone: %s, slot %d.", result_names[result], target);
++
++    // A press that stopped the clone must not run another button function afterwards.
++    m_is_a_btn_press = false;
++    m_is_b_btn_press = false;
++    m_is_a_btn_release = false;
++    m_is_b_btn_release = false;
++    m_is_btn_long_press = false;
+ }
+ 
+ #endif
+@@ -976,7 +1647,7 @@ static void run_button_function_by_settings(settings_button_function_t sbf) {
+ 
+ #if defined(PROJECT_CHAMELEON_ULTRA)
+         case SettingsButtonCloneIcUid:
+-            btn_fn_copy_ic_uid();
++            btn_fn_smart_clone();
+             break;
+         case SettingsButtonNfcFieldGenerator:
+             if (!m_is_field_on) {
+@@ -1137,39 +1808,90 @@ int main(void) {
+     fds_util_init();          // Initialize fds tool
+     settings_load_config();   // Load settings from flash
+ 
++    // Inspect hardware reset & USB status before enabling SoftDevice so field wakes skip the ~500ms BLE init.
++    uint32_t raw_resetreas = NRF_POWER->RESETREAS;
++    uint32_t raw_gpregret2 = NRF_POWER->GPREGRET2;
++    bool raw_field_wake =
++        ((raw_resetreas & (POWER_RESETREAS_NFC_Msk | POWER_RESETREAS_LPCOMP_Msk)) != 0) ||
++        ((raw_gpregret2 & RESET_ON_LF_FIELD_EXISTS_Msk) != 0);
++    bool raw_usb_present =
++        ((NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0);
++    bool fast_field_wake = raw_field_wake && !raw_usb_present;
++
+     init_leds();              // LED initialization
+     log_init();               // Log initialization
+     gpio_te_init();           // Initialize GPIO matrix library
+     app_timers_init();        // Initialize soft timer
+     power_management_init();  // Power management initialization
+-    usb_cdc_init();           // USB cdc emulation initialization
+-    ble_slave_init();         // Bluetooth protocol stack initialization
++
++    if (fast_field_wake) {
++        m_reset_source = raw_resetreas;
++        m_gpregret_val = raw_gpregret2;
++        NRF_POWER->RESETREAS = raw_resetreas;
++        NRF_POWER->GPREGRET2 = 0;
++
++        // Start 32kHz XTAL LFCLK asynchronously (matches NRF_SDH_CLOCK_LF_SRC=1 and avoids blocking tag_mode_enter).
++        if ((NRF_CLOCK->LFCLKSTAT & CLOCK_LFCLKSTAT_STATE_Msk) == 0) {
++            NRF_CLOCK->LFCLKSRC = (CLOCK_LFCLKSRC_SRC_Xtal << CLOCK_LFCLKSRC_SRC_Pos);
++            NRF_CLOCK->EVENTS_LFCLKSTARTED = 0;
++            NRF_CLOCK->TASKS_LFCLKSTART = 1;
++        }
++        ble_adc_only_init();
++    } else {
++        usb_cdc_init();       // USB cdc emulation initialization
++        ble_slave_init();     // Bluetooth protocol stack initialization
++        m_ble_stack_ready = true;
++    }
+ 
+     rng_drv_and_srand_init(); // Random number generator initialization
+     bsp_timer_init();         // Initialize timeout timer
+     bsp_timer_start();        // Start BSP TIMER and prepare it for processing business logic
+     button_init();            // Button initialization for handling business logic
+     sleep_timer_init();       // Soft timer initialization for hibernation
++    ble_battery_sample_now(); // Populate initial battery level after sleep_timer_init()
+     tag_emulation_init();     // Analog card initialization
+     rgb_marquee_init();       // Light effect initialization
+ 
+-    ble_passkey_init();       // init ble connect key.
++    if (m_ble_stack_ready) {
++        ble_passkey_init();   // init ble connect key.
++    }
+ 
+     // cmd callback register
+     on_data_frame_complete(on_data_frame_received);
+ 
+-    check_wakeup_src();       // Detect wake-up source and decide BLE broadcast and subsequent hibernation action according to the wake-up source
+-    tag_mode_enter();         // Enter card emulation mode by default
+-
+-    // usbd event listener
+-    APP_ERROR_CHECK(app_usbd_power_events_enable());
++    if (fast_field_wake) {
++        // Enter card emulation BEFORE LED/sleep setup for minimum field-wake latency.
++        tag_mode_enter();
++        check_wakeup_src(true);
++    } else {
++        check_wakeup_src(false);  // Detect wake-up source and decide BLE broadcast and subsequent hibernation action
++        tag_mode_enter();         // Enter card emulation mode by default
++        APP_ERROR_CHECK(app_usbd_power_events_enable());
++        m_usb_stack_ready = true;
++    }
+ 
+     bsp_wdt_init();
+     // Enter main loop.
+     NRF_LOG_INFO("Chameleon working");
+     while (1) {
++        if (!m_ble_stack_ready) {
++            if ((NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0 ||
++                m_is_a_btn_press || m_is_b_btn_press || m_is_a_btn_release || m_is_b_btn_release) {
++                ensure_ble_stack_ready();
++                advertising_start(false);
++            }
++        }
++
++        if (g_usb_unplug_save_pending) {
++            g_usb_unplug_save_pending = false;
++            settings_save_if_dirty();
++            tag_emulation_save();
++        }
++
+         // process lesc event
+-        lesc_event_process();
++        if (m_ble_stack_ready) {
++            lesc_event_process();
++        }
+         battery_status_display_process();
+         // Button event process
+         button_press_process();
+@@ -1191,7 +1913,9 @@ int main(void) {
+         // Log print process
+         while (NRF_LOG_PROCESS());
+         // USB event process
+-        while (app_usbd_event_queue_process());
++        if (m_usb_stack_ready) {
++            while (app_usbd_event_queue_process());
++        }
+         // WDT refresh
+         bsp_wdt_feed();
+         // No task to process, system sleep enter.
+diff --git a/firmware/application/src/ble_main.c b/firmware/application/src/ble_main.c
+index b56d29d..3a6a56c 100644
+--- a/firmware/application/src/ble_main.c
++++ b/firmware/application/src/ble_main.c
+@@ -743,37 +743,68 @@ static void battery_level_meas_timeout_handler(void *p_context) {
+         return;
+     }
+ 
+-    // Here we fetch the conversion result from the ADC, convert the value into
+-    // percentage and send it to peer.
+-    ret_code_t err_code;
+-    nrf_saadc_value_t adc_result;
+-    err_code = nrfx_saadc_sample_convert(ADC_CHANNEL, &adc_result);
+-    APP_ERROR_CHECK(err_code);
++    // Take 5 samples and pick the median to reject single-sample wake/ADC spikes (Issue #512).
++    enum { BATT_SAMPLE_COUNT = 5 };
++    int32_t samples[BATT_SAMPLE_COUNT];
++    for (uint8_t i = 0; i < BATT_SAMPLE_COUNT; i++) {
++        nrf_saadc_value_t raw = 0;
++        ret_code_t err_code = nrfx_saadc_sample_convert(ADC_CHANNEL, &raw);
++        APP_ERROR_CHECK(err_code);
++        samples[i] = (raw < 0) ? 0 : (int32_t)raw;
++    }
++    for (uint8_t i = 1; i < BATT_SAMPLE_COUNT; i++) {
++        int32_t key = samples[i];
++        int8_t j = (int8_t)i - 1;
++        while (j >= 0 && samples[j] > key) {
++            samples[j + 1] = samples[j];
++            j--;
++        }
++        samples[j + 1] = key;
++    }
++    int32_t median_adc = samples[BATT_SAMPLE_COUNT / 2];
++    uint16_t measured_mv = (uint16_t)(ADC_RESULT_IN_MILLI_VOLTS(median_adc) + 100);
+ 
+-    batt_lvl_in_milli_volts = ADC_RESULT_IN_MILLI_VOLTS(adc_result) + 100;
++    // Reject impossible floating/unsettled <1500mV glitches on wake before ADC reference settles.
++    static uint8_t s_low_batt_consecutive_count = 0;
++    if (measured_mv < 1500U) {
++        NRF_LOG_WARNING("Ignoring unsettled battery ADC reading: %u mV", measured_mv);
++        return;
++    }
++
++    batt_lvl_in_milli_volts = measured_mv;
+     percentage_batt_lvl = BATVOL2PERCENT(batt_lvl_in_milli_volts);
+ 
+-    // if battery service is notification enable, we can send msg to device.
+-    err_code = ble_bas_battery_level_update(&m_bas, percentage_batt_lvl, BLE_CONN_HANDLE_ALL);
+-    if ((err_code != NRF_SUCCESS) &&
+-            (err_code != NRF_ERROR_INVALID_STATE) &&
+-            (err_code != NRF_ERROR_RESOURCES) &&
+-            (err_code != NRF_ERROR_BUSY) &&
+-            (err_code != NRF_ERROR_FORBIDDEN) &&
+-            (err_code != BLE_ERROR_GATTS_SYS_ATTR_MISSING)) {
+-        APP_ERROR_HANDLER(err_code);
++    // Only notify BLE BAS if SoftDevice is actually enabled.
++    if (nrf_sdh_is_enabled()) {
++        ret_code_t err_code = ble_bas_battery_level_update(&m_bas, percentage_batt_lvl, BLE_CONN_HANDLE_ALL);
++        if ((err_code != NRF_SUCCESS) &&
++                (err_code != NRF_ERROR_INVALID_STATE) &&
++                (err_code != NRF_ERROR_RESOURCES) &&
++                (err_code != NRF_ERROR_BUSY) &&
++                (err_code != NRF_ERROR_FORBIDDEN) &&
++                (err_code != BLE_ERROR_GATTS_SYS_ATTR_MISSING)) {
++            APP_ERROR_HANDLER(err_code);
++        }
+     }
+ 
+-    // check low battery level, if level == 0, we can try to shutdown.
++    // Require 3 consecutive 0% measurements before triggering low-battery shutdown.
+     if (percentage_batt_lvl == 0) {
+-        NRF_LOG_INFO("battery too low, try to shutdown...");
+-        g_is_low_battery_shutdown = true;
+-        sleep_timer_start(SLEEP_NO_BATTERY_SHUTDOWN);
++        if (s_low_batt_consecutive_count < 3U) {
++            s_low_batt_consecutive_count++;
++        }
++        if (s_low_batt_consecutive_count >= 3U) {
++            NRF_LOG_INFO("battery too low, try to shutdown...");
++            g_is_low_battery_shutdown = true;
++            sleep_timer_start(SLEEP_NO_BATTERY_SHUTDOWN);
++        }
+     } else {
++        s_low_batt_consecutive_count = 0;
+         g_is_low_battery_shutdown = false;
+     }
+ }
+ 
++static bool m_adc_initialized = false;
++
+ void create_battery_timer(void) {
+     ret_code_t err_code;
+     // Create battery timer.
+@@ -784,12 +815,26 @@ void create_battery_timer(void) {
+     APP_ERROR_CHECK(err_code);
+ }
+ 
++void ble_adc_only_init(void) {
++    if (m_adc_initialized) {
++        return;
++    }
++    adc_configure();                    // ADC initialization
++    create_battery_timer();             // Create a battery power update timer
++    m_adc_initialized = true;
++}
++
++void ble_battery_sample_now(void) {
++    if (m_adc_initialized) {
++        battery_level_meas_timeout_handler(NULL);
++    }
++}
++
+ /**
+  * @brief Function for init ble slave.
+  */
+ void ble_slave_init(void) {
+-    adc_configure();                    // ADC initialization
+-    create_battery_timer();             // Create a battery power update timer
++    ble_adc_only_init();
+     ble_stack_init();                   // BLE protocol stack initialization
+     gap_params_init();                  // GAP parameter initialization
+     gatt_init();                        // Gatt protocol initialization
+diff --git a/firmware/application/src/ble_main.h b/firmware/application/src/ble_main.h
+index 9250d2f..542d193 100644
+--- a/firmware/application/src/ble_main.h
++++ b/firmware/application/src/ble_main.h
+@@ -11,6 +11,8 @@ extern uint8_t percentage_batt_lvl;
+ 
+ typedef void (*lf_adc_callback_t)(nrf_saadc_value_t *, size_t);
+ 
++void ble_adc_only_init(void);
++void ble_battery_sample_now(void);
+ void ble_slave_init(void);
+ void advertising_start(bool erase_bonds);
+ void advertising_stop(void);
+diff --git a/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c b/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c
+index 733dd2e..3bce89a 100644
+--- a/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c
++++ b/firmware/application/src/rfid/nfctag/lf/lf_tag_em.c
+@@ -5,6 +5,7 @@
+ #include "bsp_delay.h"
+ #include "fds_util.h"
+ #include "nrf_gpio.h"
++#include "nrf_sdh.h"
+ #include "nrf_soc.h"
+ #include "nrfx_lpcomp.h"
+ #include "nrfx_pwm.h"
+@@ -151,6 +152,8 @@ static void pwm_init(void) {
+     APP_ERROR_CHECK(err_code);
+ }
+ 
++static bool m_lf_hfclk_sd_requested = false;
++
+ static void lf_sense_enable(void) {
+     // PWM bit timing divides HFCLK by a fixed ratio. On HFINT (64 MHz RC,
+     // ±1.5% at 25°C after factory trim, wider over temperature) this gives a
+@@ -165,12 +168,26 @@ static void lf_sense_enable(void) {
+     // but does not preclude the differential-phase encodings supported here.
+     //
+     // Paired release in lf_sense_disable(). SD reference-counts HFXO requests,
+-    // so this coexists with BLE. Both functions run from thread context
+-    // (tag_mode_enter/tag_emulation_sense_end) where SVCs are safe.
+-    sd_clock_hfclk_request();
+-    uint32_t hfclk_running = 0;
+-    while (!hfclk_running) {
+-        sd_clock_hfclk_is_running(&hfclk_running);
++    // so this coexists with BLE. When SoftDevice is deferred on fast field wake,
++    // start HFXO directly via NRF_CLOCK.
++    if (nrf_sdh_is_enabled()) {
++        m_lf_hfclk_sd_requested = true;
++        sd_clock_hfclk_request();
++        uint32_t hfclk_running = 0;
++        while (!hfclk_running) {
++            sd_clock_hfclk_is_running(&hfclk_running);
++        }
++    } else {
++        m_lf_hfclk_sd_requested = false;
++        if ((NRF_CLOCK->HFCLKSTAT & (CLOCK_HFCLKSTAT_STATE_Msk | CLOCK_HFCLKSTAT_SRC_Msk)) !=
++                ((CLOCK_HFCLKSTAT_STATE_Running << CLOCK_HFCLKSTAT_STATE_Pos) |
++                 (CLOCK_HFCLKSTAT_SRC_Xtal << CLOCK_HFCLKSTAT_SRC_Pos))) {
++            NRF_CLOCK->EVENTS_HFCLKSTARTED = 0;
++            NRF_CLOCK->TASKS_HFCLKSTART = 1;
++            while (NRF_CLOCK->EVENTS_HFCLKSTARTED == 0) {
++                __NOP();
++            }
++        }
+     }
+ 
+     lpcomp_init();
+@@ -185,7 +202,14 @@ static void lf_sense_disable(void) {
+     nrfx_lpcomp_uninit();
+     m_pwm_seq = NULL;
+     m_is_lf_emulating = false;
+-    sd_clock_hfclk_release();
++    if (m_lf_hfclk_sd_requested) {
++        m_lf_hfclk_sd_requested = false;
++        if (nrf_sdh_is_enabled()) {
++            sd_clock_hfclk_release();
++        }
++    } else if (!nrf_sdh_is_enabled()) {
++        NRF_CLOCK->TASKS_HFCLKSTOP = 1;
++    }
+ }
+ 
+ static enum {
+diff --git a/firmware/application/src/rfid/nfctag/tag_emulation.c b/firmware/application/src/rfid/nfctag/tag_emulation.c
+index 1741789..7bf4c67 100644
+--- a/firmware/application/src/rfid/nfctag/tag_emulation.c
++++ b/firmware/application/src/rfid/nfctag/tag_emulation.c
+@@ -563,6 +563,38 @@ void tag_emulation_init(void) {
+     tag_emulation_load_data();    // Load the data of the emulated card
+ }
+ 
++static bool is_data_dirty_by_tag_type(tag_specific_type_t tag_type) {
++    if (tag_type == TAG_TYPE_UNDEFINED) {
++        return false;
++    }
++    tag_data_buffer_t *buffer = get_buffer_by_tag_type(tag_type);
++    if (buffer == NULL) {
++        return false;
++    }
++    tag_datas_savecb_t fn_savecb = get_data_savecb_from_tag_type(tag_type);
++    if (fn_savecb == NULL) {
++        return false;
++    }
++    int data_byte_length = fn_savecb(tag_type, buffer);
++    if (data_byte_length <= 0 || data_byte_length > buffer->length) {
++        return false;
++    }
++    uint16_t crc;
++    calc_14a_crc_lut(buffer->buffer, data_byte_length, (uint8_t *)&crc);
++    return crc != *buffer->crc;
++}
++
++bool tag_emulation_is_dirty(void) {
++    uint16_t new_calc_crc;
++    calc_14a_crc_lut((uint8_t *)&slotConfig, sizeof(slotConfig), (uint8_t *)&new_calc_crc);
++    if (new_calc_crc != m_slot_config_crc) {
++        return true;
++    }
++    uint8_t slot = tag_emulation_get_slot();
++    return is_data_dirty_by_tag_type(slotConfig.slots[slot].tag_hf) ||
++           is_data_dirty_by_tag_type(slotConfig.slots[slot].tag_lf);
++}
++
+ /**
+  * Save the tag data (written from RAM to Flash)
+  */
+diff --git a/firmware/application/src/rfid/nfctag/tag_emulation.h b/firmware/application/src/rfid/nfctag/tag_emulation.h
+index f1e88c2..87ac7da 100644
+--- a/firmware/application/src/rfid/nfctag/tag_emulation.h
++++ b/firmware/application/src/rfid/nfctag/tag_emulation.h
+@@ -78,6 +78,7 @@ STATIC_ASSERT(sizeof(tag_slot_config_t) == TAG_SLOT_CONFIG_CURRENT_SIZE);
+ void tag_emulation_init(void);
+ // Some of the data stored in RAM can be saved to Flash through this interface
+ void tag_emulation_save(void);
++bool tag_emulation_is_dirty(void);
+ 
+ // Starting and ending of the emulation card
+ void tag_emulation_load_data(void);
+diff --git a/firmware/application/src/settings.c b/firmware/application/src/settings.c
+index 41bfb57..3d3b83b 100644
+--- a/firmware/application/src/settings.c
++++ b/firmware/application/src/settings.c
+@@ -15,6 +15,7 @@ NRF_LOG_MODULE_REGISTER();
+ static settings_data_t config;
+ static uint16_t m_config_crc;
+ static bool m_ble_pairing_enable_first_load_value;
++static bool m_settings_dirty = false;
+ 
+ static void update_config_crc(void) {
+     calc_14a_crc_lut((uint8_t *)&config, sizeof(config), (uint8_t *)&m_config_crc);
+@@ -135,6 +136,7 @@ void settings_load_config(void) {
+         settings_save_config();
+     }
+ 
++    m_settings_dirty = false;
+     // Assign values only after the first configuration load.
+     m_ble_pairing_enable_first_load_value = config.ble_pairing_enable;
+ }
+@@ -147,23 +149,39 @@ uint8_t settings_save_config(void) {
+         if (ret) {
+             NRF_LOG_INFO("Save config success.");
+             update_config_crc();
++            m_settings_dirty = false;
+         } else {
+             NRF_LOG_ERROR("Save config error.");
+             return STATUS_FLASH_WRITE_FAIL;
+         }
+     } else {
++        m_settings_dirty = false;
+         NRF_LOG_INFO("Config did not change.");
+     }
+ 
+     return STATUS_SUCCESS;
+ }
+ 
++bool settings_is_dirty(void) {
++    return m_settings_dirty || config_did_change();
++}
++
++uint8_t settings_save_if_dirty(void) {
++    if (!m_settings_dirty) {
++        return STATUS_SUCCESS;
++    }
++    return settings_save_config();
++}
++
+ uint8_t settings_get_animation_config() {
+     return config.animation_config;
+ }
+ 
+ void settings_set_animation_config(uint8_t value) {
+-    config.animation_config = value;
++    if (config.animation_config != value) {
++        config.animation_config = value;
++        m_settings_dirty = true;
++    }
+ }
+ 
+ /**
+@@ -245,12 +263,18 @@ void settings_set_button_press_config(char which, uint8_t value) {
+     switch (which) {
+         case 'a':
+         case 'A':
+-            config.button_a_press = value;
++            if (config.button_a_press != value) {
++                config.button_a_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         case 'b':
+         case 'B':
+-            config.button_b_press = value;
++            if (config.button_b_press != value) {
++                config.button_b_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         default:
+@@ -270,12 +294,18 @@ void settings_set_long_button_press_config(char which, uint8_t value) {
+     switch (which) {
+         case 'a':
+         case 'A':
+-            config.button_a_long_press = value;
++            if (config.button_a_long_press != value) {
++                config.button_a_long_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         case 'b':
+         case 'B':
+-            config.button_b_long_press = value;
++            if (config.button_b_long_press != value) {
++                config.button_b_long_press = value;
++                m_settings_dirty = true;
++            }
+             break;
+ 
+         default:
+@@ -295,11 +325,17 @@ uint8_t *settings_get_ble_connect_key(void) {
+  * @param key Ble connect key for your device
+  */
+ void settings_set_ble_connect_key(uint8_t *key) {
+-    memcpy(config.ble_connect_key, key, BLE_PAIRING_KEY_LEN);
++    if (memcmp(config.ble_connect_key, key, BLE_PAIRING_KEY_LEN) != 0) {
++        memcpy(config.ble_connect_key, key, BLE_PAIRING_KEY_LEN);
++        m_settings_dirty = true;
++    }
+ }
+ 
+ void settings_set_ble_pairing_enable(bool enable) {
+-    config.ble_pairing_enable = enable;
++    if (config.ble_pairing_enable != enable) {
++        config.ble_pairing_enable = enable;
++        m_settings_dirty = true;
++    }
+ }
+ 
+ bool settings_get_ble_pairing_enable(void) {
+@@ -315,7 +351,10 @@ uint32_t settings_get_sleep_timeout(void) {
+ }
+ 
+ void settings_set_sleep_timeout(uint8_t seconds) {
+-    config.sleep_timeout = seconds;
++    if (config.sleep_timeout != seconds) {
++        config.sleep_timeout = seconds;
++        m_settings_dirty = true;
++    }
+ }
+ 
+ uint16_t settings_get_long_press_threshold(void) {
+@@ -326,5 +365,8 @@ void settings_set_long_press_threshold(uint16_t duration) {
+     if (duration < SETTINGS_LONG_PRESS_THRESHOLD_MIN_MS) {
+         duration = SETTINGS_LONG_PRESS_THRESHOLD_MIN_MS;
+     }
+-    config.long_press_threshold = duration;
++    if (config.long_press_threshold != duration) {
++        config.long_press_threshold = duration;
++        m_settings_dirty = true;
++    }
+ }
+diff --git a/firmware/application/src/settings.h b/firmware/application/src/settings.h
+index 704fdea..301308f 100644
+--- a/firmware/application/src/settings.h
++++ b/firmware/application/src/settings.h
+@@ -74,6 +74,8 @@ void settings_init_config(void);
+ void settings_migrate(void);
+ void settings_load_config(void);
+ uint8_t settings_save_config(void);
++bool settings_is_dirty(void);
++uint8_t settings_save_if_dirty(void);
+ uint8_t settings_get_animation_config(void);
+ void settings_set_animation_config(uint8_t value);
+ uint8_t settings_get_button_press_config(char which);
+diff --git a/firmware/application/src/usb_main.c b/firmware/application/src/usb_main.c
+index d0525b3..4679aad 100644
+--- a/firmware/application/src/usb_main.c
++++ b/firmware/application/src/usb_main.c
+@@ -40,6 +40,7 @@ APP_USBD_CDC_ACM_GLOBAL_DEF(m_app_cdc_acm,
+ volatile bool g_usb_connected = false;
+ volatile bool g_usb_port_opened = false;
+ volatile bool g_usb_led_marquee_enable = true;
++volatile bool g_usb_unplug_save_pending = false;
+ static uint8_t cdc_data_buffer[NRF_DRV_USBD_EPSIZE];
+ 
+ /** @brief User event handler @ref app_usbd_cdc_acm_user_ev_handler_t */
+@@ -115,6 +116,7 @@ static void usbd_user_ev_handler(app_usbd_event_type_t event) {
+             NRF_LOG_INFO("USB power removed");
+             g_usb_connected = false;
+             g_usb_led_marquee_enable = false;
++            g_usb_unplug_save_pending = true;
+             app_usbd_stop();
+             break;
+ 
+diff --git a/firmware/application/src/usb_main.h b/firmware/application/src/usb_main.h
+index d7469ec..e2d20ee 100644
+--- a/firmware/application/src/usb_main.h
++++ b/firmware/application/src/usb_main.h
+@@ -4,6 +4,8 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ 
++extern volatile bool g_usb_unplug_save_pending;
++
+ void usb_cdc_init(void);
+ void usb_cdc_write(const void *p_buf, uint16_t length);
+ bool is_usb_working(void);

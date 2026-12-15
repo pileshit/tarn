@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#eae8e2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Tarn · Norn Lab</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css?v=52" />
+</head>
+<body>
+  <div class="console-shell">
+    <!-- Top Instrument Bar (52px) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <svg class="brand-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="2" />
+            <circle cx="8" cy="12" r="2.2" />
+            <path d="M13 8.5v7M16.5 6.8v10.4" />
+          </svg>
+          <span class="brand-name mono">TARN</span>
+          <span class="brand-tag mono">NORN // ULTRA</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="lang-switch-desktop" class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang-set="zh-CN">中</button>
+          <button type="button" class="lang-btn mono" data-lang-set="en">EN</button>
+        </div>
+
+        <button type="button" id="conn-pill" class="conn-row">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="conn-text" class="conn-label" data-i18n="conn.checking">连接中…</span>
+        </button>
+
+        <button type="button" id="btn-lock-now" class="icon-btn top-lock-btn" data-i18n-title="topbar.lockNow" data-i18n-aria-label="topbar.lockNow" title="立即锁定" aria-label="立即锁定" hidden>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="11" width="16" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+        </button>
+
+        <button type="button" id="btn-settings" class="btn top-settings-btn" data-i18n-title="topbar.settingsTitle" data-i18n-aria-label="topbar.settingsTitle" title="设备、语言与安全设置" aria-label="设备、语言与安全设置">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span data-i18n="topbar.settings">设置</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 2-Bay Instrument Console Deck -->
+    <div class="console-deck">
+      <!-- Left Bay: Seamless Workbench + 1:1 Chameleon Ultra Unit -->
+      <section class="hw-bay" data-i18n-aria-label="bay.unitAria" aria-label="硬件本体控制台">
+        <div class="bay-head bay-head-end">
+          <div class="bay-head-right">
+            <button type="button" id="btn-auto-sense" class="sense-pill active" aria-pressed="true" title="自动感应贴卡（实时识别已存卡片与新卡）">
+              <span class="sense-dot" aria-hidden="true"></span>
+              <span class="sense-label mono" data-i18n="sense.on">自动感应</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hw-canvas">
+          <div id="hw-unit-mount" class="hw-unit-mount"></div>
+          <div id="hw-3d-tip" class="hw-3d-tip mono" aria-hidden="true" hidden></div>
+          <div id="hw-3d-controls" class="hw-3d-controls" hidden>
+            <button type="button" id="btn-hw-guide" class="hw-3d-pill" aria-expanded="false" aria-controls="hw-guide-card" data-i18n="hw3d.guide">按键指南</button>
+            <button type="button" id="btn-hw-flip" class="hw-3d-pill" data-i18n="hw3d.flipBack">翻转背面</button>
+            <button type="button" id="btn-hw-reset" class="hw-3d-pill" data-i18n="hw3d.reset" hidden>复位</button>
+          </div>
+          <svg id="hw-callout-svg" class="hw-callout-svg" aria-hidden="true" hidden>
+            <g class="hw-callout-group">
+              <polyline id="hw-callout-line" class="hw-callout-line" points="" />
+              <g id="hw-callout-reticle" class="hw-callout-reticle">
+                <g id="hw-callout-reticle-inner" class="hw-callout-reticle-inner">
+                  <circle class="hw-reticle-ring" cx="0" cy="0" r="7" />
+                  <circle class="hw-reticle-core" cx="0" cy="0" r="2.2" />
+                </g>
+              </g>
+              <circle id="hw-callout-port" class="hw-callout-port" cx="0" cy="0" r="2.5" />
+            </g>
+          </svg>
+          <aside id="hw-guide-card" class="hw-guide-card" data-i18n-aria-label="hw3d.guideAria" aria-label="硬件与按键交互指南" hidden>
+            <div class="hw-guide-head">
+              <div id="hw-guide-editions" class="hw-guide-editions" role="group" data-i18n-aria-label="guide.editionsAria" aria-label="硬件与固件版本"></div>
+              <button type="button" id="btn-hw-guide-close" class="hw-guide-close" data-i18n-aria-label="hw3d.guideClose" data-i18n-title="hw3d.guideClose" aria-label="关闭指南" title="关闭指南">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div id="hw-guide-tabs" class="hw-guide-tabs" role="tablist" data-i18n-aria-label="guide.tabsAria" aria-label="硬件部位导览"></div>
+            <div id="hw-guide-body" class="hw-guide-body"></div>
+          </aside>
+        </div>
+
+        <div class="hw-gauge-bar" data-i18n-aria-label="bay.gaugesAria" aria-label="硬件遥测仪表">
+          <div class="hw-gauge">
+            <div class="gauge-top">
+              <span class="gauge-k mono" data-i18n="gauge.activeCh">当前通道</span>
+              <div id="hw-ch-matrix" class="micro-matrix" aria-hidden="true"></div>
+            </div>
+            <span id="hw-stat-slot" class="gauge-v mono">--</span>
+          </div>
+          <div class="hw-gauge">
+            <div class="gauge-top">
+              <span class="gauge-k mono" data-i18n="gauge.battery">电池电量</span>
+              <div id="hw-batt-segs" class="micro-batt" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            </div>
+            <span id="hw-stat-batt" class="gauge-v mono">--</span>
+          </div>
+          <div class="hw-gauge">
+            <div class="gauge-top">
+              <span class="gauge-k mono" data-i18n="gauge.usbRtt">USB 延迟</span>
+              <svg id="hw-spark-svg" class="micro-spark" viewBox="0 0 54 14" preserveAspectRatio="none" aria-hidden="true">
+                <polyline id="hw-spark" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" points="0,12 54,12" />
+              </svg>
+            </div>
+            <span id="hw-stat-rtt" class="gauge-v mono">-- ms</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Bay: Active Cartridge Dock -->
+      <main class="cartridge-bay" data-i18n-aria-label="bay.dockAria" aria-label="卡槽读写区">
+        <div class="bay-hud-stack">
+          <div id="auto-recover-banner" class="detect-banner recover-banner" role="status" aria-live="polite" hidden></div>
+          <div id="card-detect-banner" class="detect-banner" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="stage-inner" class="stage-inner"></div>
+      </main>
+    </div>
+
+    <!-- Bottom 8-Slot Continuous Machined Rack -->
+    <footer class="magazine" data-i18n-aria-label="bay.rackAria" aria-label="8 卡槽弹匣">
+      <div class="mag-head">
+        <div class="mag-meta">
+          <span id="rail-usage" class="rail-usage mono" title="KEYS 1–8 · ← →">0 / 8</span>
+        </div>
+      </div>
+      <div class="mag-grid">
+        <nav id="slot-list" class="slot-list" data-i18n-aria-label="bay.slotsAria" aria-label="8 个卡槽"></nav>
+        <button type="button" id="btn-add-card" class="btn btn-primary btn-add-rack">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span data-i18n="rack.addCard">录入新卡</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Mobile App Shell (<= 768px, Pocket Wallet + Bottom Sheet) -->
+  <div id="mobile-app" class="mobile-app" data-i18n-aria-label="mobile.appAria" aria-label="Chameleon 移动卡包">
+    <header class="m-topbar">
+      <div class="brand">
+        <svg class="brand-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+          <rect x="2.5" y="4.5" width="19" height="15" rx="2" />
+          <circle cx="8" cy="12" r="2.2" />
+          <path d="M13 8.5v7M16.5 6.8v10.4" />
+        </svg>
+        <span class="brand-name mono">TARN</span>
+        <span class="brand-tag mono">POCKET</span>
+      </div>
+      <div class="m-topbar-right">
+        <button type="button" id="lang-switch-mobile" class="lang-pill mono" data-lang-toggle>EN</button>
+        <button type="button" id="m-conn-pill" class="conn-row">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="m-conn-text" class="conn-label" data-i18n="conn.checking">连接中…</span>
+          <span class="conn-sep" aria-hidden="true">·</span>
+          <span id="m-conn-batt" class="conn-batt mono">--%</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="m-main">
+      <div class="m-hud-stack">
+        <div id="m-auto-recover-banner" class="detect-banner recover-banner" role="status" aria-live="polite" hidden></div>
+        <div id="m-card-detect-banner" class="detect-banner" role="status" aria-live="polite" hidden></div>
+      </div>
+      <!-- Mobile Tab 1: Pocket Wallet -->
+      <section id="m-view-wallet" class="m-view active" data-i18n-aria-label="mobile.tabWallet" aria-label="卡包">
+        <div class="m-wallet-head">
+          <span class="bay-code mono" id="m-wallet-counter">01 / 08</span>
+          <div class="bay-head-right">
+            <button type="button" id="m-btn-auto-sense" class="sense-pill active" aria-pressed="true" title="自动感应贴卡">
+              <span class="sense-dot" aria-hidden="true"></span>
+              <span class="sense-label mono" data-i18n="sense.on">自动感应</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="m-carousel" class="m-carousel" role="region" data-i18n-aria-label="mobile.carouselAria" aria-label="横向卡片滑块"></div>
+
+        <div id="m-led-bar" class="m-led-bar" data-i18n-aria-label="mobile.ledBarAria" aria-label="硬件 8 颗 LED 与按键"></div>
+
+        <div id="m-wallet-actions" class="m-wallet-actions"></div>
+      </section>
+
+      <!-- Mobile Tab 2: Card Scanner -->
+      <section id="m-view-scan" class="m-view m-view-scroll" data-i18n-aria-label="mobile.tabScan" aria-label="读卡">
+        <div class="bay-head">
+          <span class="bay-code mono">SCANNER // 13.56 &amp; 125</span>
+          <span class="bay-meta mono" id="m-scan-target-tag">TARGET SLOT --</span>
+        </div>
+        <div id="m-scan-stage" class="m-scan-stage"></div>
+      </section>
+
+      <!-- Mobile Tab 3: Device, Security & Language -->
+      <section id="m-view-device" class="m-view m-view-scroll" data-i18n-aria-label="mobile.tabDevice" aria-label="设备">
+        <section class="dlg-section">
+          <div class="panel-title-row">
+            <strong data-i18n="mobile.connSection">连接状态</strong>
+            <span id="m-ble-env-badge" class="fw-badge" data-i18n="mobile.bleWaiting">等待连接</span>
+          </div>
+          <div class="m-telemetry-grid">
+            <div class="m-tel-cell"><span class="gauge-k mono" data-i18n="gauge.model">设备型号</span><span id="m-dev-model" class="gauge-v">--</span></div>
+            <div class="m-tel-cell"><span class="gauge-k mono" data-i18n="gauge.firmware">固件版本</span><span id="m-dev-fw" class="gauge-v mono">--</span></div>
+            <div class="m-tel-cell"><span class="gauge-k mono" data-i18n="gauge.battery">电池电量</span><span id="m-dev-batt" class="gauge-v mono">--</span></div>
+            <div class="m-tel-cell"><span class="gauge-k mono" data-i18n="gauge.latency">通信延迟</span><span id="m-dev-rtt" class="gauge-v mono">-- ms</span></div>
+          </div>
+          <div id="m-bluefy-card" class="m-bluefy-card">
+            <div class="setting-copy">
+              <strong id="m-bluefy-title" data-i18n="mobile.bleTitle">手机蓝牙直连（Android / iOS Bluefy）</strong>
+              <p id="m-bluefy-desc" class="setting-desc" data-i18n="mobile.bleDesc">Android 可直接使用 Chrome 的 Web Bluetooth 连接；iOS Safari 暂不支持网页蓝牙，请使用 Bluefy 打开本页。</p>
+            </div>
+            <div class="m-bluefy-actions">
+              <button type="button" id="btn-m-ble-connect" class="btn btn-sm btn-primary" data-i18n="mobile.bleConnect" hidden>蓝牙连接变色龙</button>
+              <button type="button" id="btn-m-ble-disconnect" class="btn btn-sm btn-ghost-danger" data-i18n="mobile.bleDisconnect" hidden>断开蓝牙</button>
+              <button type="button" id="btn-copy-url" class="btn btn-sm" data-i18n="mobile.copyUrl">复制地址供 Bluefy 打开</button>
+              <button type="button" id="btn-m-usb-help" class="btn btn-sm" data-i18n="mobile.usbGuide">USB 连接说明</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="dlg-section">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <strong data-i18n="settings.pollingTitle">自动轮询卡槽</strong>
+              <p class="setting-desc" data-i18n="settings.pollingDesc">离线刷卡时自动轮询同频段卡槽，认证成功后立即锁定，离场 2 秒恢复原槽位（USB 连接时暂停）。</p>
+            </div>
+            <label class="toggle-wrap" data-i18n-aria-label="settings.pollingAria" aria-label="启用自动轮询卡槽">
+              <input type="checkbox" id="m-polling-enable" class="toggle-input" switch />
+            </label>
+          </div>
+          <div class="polling-foot">
+            <label class="select-field" for="m-polling-interval">
+              <span data-i18n="settings.pollingInterval">轮询间隔</span>
+              <select id="m-polling-interval" class="brand-select">
+                <option value="300">300 ms</option>
+                <option value="500">500 ms</option>
+                <option value="800">800 ms</option>
+                <option value="1000">1 s</option>
+                <option value="1500">1.5 s</option>
+                <option value="2000">2 s</option>
+                <option value="3000">3 s</option>
+                <option value="5000">5 s</option>
+              </select>
+            </label>
+            <div class="polling-save-group">
+              <span id="m-polling-status" class="polling-status"></span>
+              <button type="button" id="btn-m-polling-save" class="btn btn-sm btn-primary" data-i18n="settings.pollingSaveShort">保存</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="dlg-section">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <strong data-i18n="settings.autoRecoverTitle">连接后自动补全侦测密钥</strong>
+              <p class="setting-desc" data-i18n="settings.autoRecoverDesc">重连设备且侦测日志达到阈值时，在后台自动用 mfkey32 求解并写入对应卡槽，全程不落盘。</p>
+            </div>
+            <label class="toggle-wrap" data-i18n-aria-label="settings.autoRecoverAria" aria-label="启用连接后自动补全侦测密钥">
+              <input type="checkbox" id="m-autorecover-enable" class="toggle-input" switch checked />
+            </label>
+          </div>
+        </section>
+
+        <!-- Language Setting (Mobile) -->
+        <section class="dlg-section">
+          <div class="setting-row">
+            <div class="setting-copy">
+              <strong data-i18n="settings.langTitle">界面语言</strong>
+              <p class="setting-desc" data-i18n="settings.langDesc">默认跟随浏览器语言，也可随时手动切换简体中文或 English。</p>
+            </div>
+          </div>
+          <div class="segmented" role="group" aria-label="Interface Language">
+            <button type="button" class="seg-btn" data-lang-set="auto" data-lang-pref data-i18n="settings.langAuto">跟随浏览器</button>
+            <button type="button" class="seg-btn" data-lang-set="zh-CN" data-lang-pref data-i18n="settings.langZh">中文</button>
+            <button type="button" class="seg-btn" data-lang-set="en" data-lang-pref data-i18n="settings.langEn">English</button>
+          </div>
+        </section>
+
+        <!-- Local Access Lock & Security (Mobile) -->
+        <section id="security-panel-mobile" class="dlg-section"></section>
+
+        <section class="dlg-section">
+          <div class="panel-title-row">
+            <strong data-i18n="mobile.maintTitle">设备维护</strong>
+          </div>
+          <div class="m-two-col">
+            <button type="button" id="btn-m-force-save" class="btn" data-i18n="settings.saveFlash">保存到设备 Flash</button>
+            <button type="button" id="btn-m-export-backup" class="btn" data-i18n="settings.export">导出脱敏快照</button>
+          </div>
+        </section>
+
+        <section class="dlg-section">
+          <details id="m-fw-details" class="fw-disclosure">
+            <summary>
+              <span id="m-fw-summary" data-i18n="settings.fwSummaryLoading">本地固件校验</span>
+              <span class="panel-hint mono">SHA-256</span>
+            </summary>
+            <div id="m-fw-list" class="fw-list"></div>
+          </details>
+        </section>
+      </section>
+    </div>
+
+    <!-- Fixed Bottom 3-Tab App Bar -->
+    <nav class="m-tabbar" data-i18n-aria-label="mobile.navAria" aria-label="移动导航">
+      <button type="button" class="m-tab active" data-m-tab="wallet">
+        <svg class="m-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <path d="M2 10h20" />
+        </svg>
+        <span data-i18n="mobile.tabWallet">卡包</span>
+      </button>
+      <button type="button" class="m-tab" data-m-tab="scan">
+        <svg class="m-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 8.32a7.43 7.43 0 0 1 0 7.36M9.46 6.21a11.76 11.76 0 0 1 0 11.58M12.91 4.1a15.91 15.91 0 0 1 0 15.8M16.37 2a20.16 20.16 0 0 1 0 20" />
+        </svg>
+        <span data-i18n="mobile.tabScan">读卡</span>
+      </button>
+      <button type="button" class="m-tab" data-m-tab="device">
+        <svg class="m-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="7" y="2" width="10" height="20" rx="2" />
+          <path d="M12 18h.01" />
+        </svg>
+        <span data-i18n="mobile.tabDevice">设备</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Full-Viewport Local Access Lock Screen (#auth-gate) -->
+  <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" hidden>
+    <div class="auth-gate-card">
+      <div class="auth-gate-head">
+        <div class="brand">
+          <svg class="brand-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="2" />
+            <circle cx="8" cy="12" r="2.2" />
+            <path d="M13 8.5v7M16.5 6.8v10.4" />
+          </svg>
+          <div>
+            <h1 id="auth-gate-title" class="brand-name mono">TARN // NORN LAB</h1>
+            <div class="auth-gate-sub mono" data-i18n="gate.subtitle">LOCAL ACCESS LOCK // 本地隐私锁</div>
+          </div>
+        </div>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang-set="zh-CN">中</button>
+          <button type="button" class="lang-btn mono" data-lang-set="en">EN</button>
+        </div>
+      </div>
+
+      <div class="segmented auth-gate-tabs" role="tablist">
+        <button type="button" role="tab" class="seg-btn btn-primary" data-gate-tab="login" data-i18n="gate.tabLogin">密码解锁</button>
+        <button type="button" role="tab" class="seg-btn" data-gate-tab="recover" data-i18n="gate.tabRecover">恢复密钥找回</button>
+      </div>
+
+      <div id="auth-gate-body" class="auth-gate-body"></div>
+    </div>
+  </div>
+
+  <!-- Mobile More Actions Bottom Sheet -->
+  <dialog id="dlg-m-more" closedby="any" aria-labelledby="dlg-m-more-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-m-more-title" class="dlg-title" data-i18n="mobile.moreTitle">卡槽操作</h1>
+        <p id="dlg-m-more-sub" class="dlg-sub dlg-head-sub"></p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-m-more" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div class="m-sheet-list">
+      <button type="button" id="m-act-edit" class="m-sheet-btn" data-i18n="mobile.moreEdit">编辑卡片名称与材质</button>
+      <button type="button" id="m-act-write-card" class="m-sheet-btn" data-i18n="mobile.moreWrite">写入实体空白卡</button>
+      <button type="button" id="m-act-complete" class="m-sheet-btn" data-i18n="mobile.moreComplete">补全 MIFARE 密钥</button>
+      <button type="button" id="m-act-xray" class="m-sheet-btn" data-i18n="mobile.moreXray">查看卡片体检与详情</button>
+      <div class="m-sheet-sep" aria-hidden="true"></div>
+      <button type="button" id="m-act-clear" class="m-sheet-btn danger" data-i18n="mobile.moreClear">清空此卡槽</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog 1: Edit Card -->
+  <dialog id="dlg-edit" closedby="any" aria-labelledby="dlg-edit-title">
+    <div class="dlg-head">
+      <h1 id="dlg-edit-title" class="dlg-title" data-i18n="dlg.editTitle">编辑卡片</h1>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-edit" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <form method="dialog" id="form-edit" class="dlg-form">
+      <div class="field-group">
+        <label class="field-label" for="edit-nick" data-i18n="scan.nickLabel">卡片名称</label>
+        <input id="edit-nick" class="field-input" type="text" maxlength="24" required autofocus />
+      </div>
+      <div class="field-group">
+        <span class="field-label" data-i18n="scan.iconLabel">图标</span>
+        <div id="edit-icon-picker" class="picker-row"></div>
+      </div>
+      <div class="field-group">
+        <span class="field-label" data-i18n="scan.finishLabel">卡面材质</span>
+        <div id="edit-theme-picker" class="finish-grid"></div>
+      </div>
+      <div class="dlg-actions">
+        <button type="submit" value="cancel" class="btn" data-i18n="dlg.cancel">取消</button>
+        <button type="submit" value="confirm" class="btn btn-primary" data-i18n="dlg.save">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog 2: Confirm Clear -->
+  <dialog id="dlg-clear" closedby="any" aria-labelledby="dlg-clear-title">
+    <div class="dlg-head">
+      <h1 id="dlg-clear-title" class="dlg-title" data-i18n="dlg.clearTitle">清空此卡槽？</h1>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-clear" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <p id="dlg-clear-desc" class="dlg-sub" data-i18n="dlg.clearDescDefault">清空后该卡槽将恢复为空闲状态，可随时重新录入。</p>
+    <form method="dialog">
+      <div class="dlg-actions">
+        <button type="submit" value="cancel" class="btn" autofocus data-i18n="dlg.clearKeep">保留</button>
+        <button type="submit" value="confirm" class="btn btn-danger" data-i18n="dlg.clearConfirm">确认清空</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog 3: 16-Sector Inspector -->
+  <dialog id="dlg-xray" class="dialog-wide" closedby="any" aria-labelledby="dlg-xray-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-xray-title" class="dlg-title" data-i18n="xray.title">扇区数据</h1>
+        <p id="dlg-xray-sub" class="dlg-sub dlg-head-sub" data-i18n="xray.subDefault">16 扇区结构（密钥已脱敏）</p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-xray" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div id="xray-summary" class="xray-summary" hidden></div>
+
+    <div id="xray-grid" class="xray-grid">
+      <div id="xray-lockers" class="locker-list"></div>
+      <div class="xray-detail">
+        <div id="xray-tabs" class="segmented xray-tabs" role="group" data-i18n-aria-label="xray.modeAria" aria-label="数据视图模式">
+          <button type="button" data-xray-mode="plain" class="seg-btn btn-primary" data-i18n="xray.modePlain">概览</button>
+          <button type="button" data-xray-mode="ascii" class="seg-btn" data-i18n="xray.modeAscii">ASCII</button>
+          <button type="button" data-xray-mode="dec" class="seg-btn" data-i18n="xray.modeDec">十进制</button>
+          <button type="button" data-xray-mode="hex" class="seg-btn" data-i18n="xray.modeHex">十六进制</button>
+          <button type="button" data-xray-mode="anatomy" class="seg-btn" data-i18n="xray.modeAnatomy">解剖</button>
+        </div>
+        <div id="xray-drawers" class="xray-drawers"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Dialog 3b: Recover MIFARE Keys -->
+  <dialog id="dlg-complete" aria-labelledby="dlg-complete-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-complete-title" class="dlg-title" data-i18n="complete.title">补全密钥</h1>
+        <p id="dlg-complete-sub" class="dlg-sub dlg-head-sub"></p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" id="btn-complete-close" data-close-dialog="dlg-complete" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div class="complete-body">
+      <div class="segmented" id="complete-mode-row" role="group" data-i18n-aria-label="complete.modeAria" aria-label="补全模式">
+        <button type="button" data-complete-mode="card" class="seg-btn btn-primary" data-i18n="complete.modeCard">贴卡读取</button>
+        <button type="button" data-complete-mode="logs" class="seg-btn" data-i18n="complete.modeLogs">侦测记录恢复</button>
+      </div>
+      <div id="complete-cap-rail" class="complete-cap-rail" data-i18n-aria-label="complete.capAria" aria-label="可用引擎"></div>
+      <div class="field-group">
+        <span class="field-label" data-i18n="complete.dictLabel">内置字典档位</span>
+        <div class="segmented" id="complete-dict-row" role="group" data-i18n-aria-label="complete.dictAria" aria-label="字典档位">
+          <button type="button" data-complete-dict="fast" class="seg-btn btn-primary" data-i18n="complete.dictFastDefault">极速 · 33</button>
+          <button type="button" data-complete-dict="extended" class="seg-btn" data-i18n="complete.dictExtendedDefault">扩展 · 200+</button>
+          <button type="button" data-complete-dict="none" class="seg-btn" data-i18n="complete.dictNone">仅自定义</button>
+        </div>
+      </div>
+      <div class="complete-console">
+        <ol id="complete-stepper" class="complete-stepper" data-i18n-aria-label="complete.stepperAria" aria-label="解密流水线进度"></ol>
+        <progress id="complete-progress" class="inst-progress" max="100" aria-labelledby="complete-status" hidden></progress>
+        <div class="complete-status-row">
+          <div id="complete-status" class="complete-status-text" role="status" aria-live="polite" data-i18n="complete.hintCard">将实体卡贴紧设备背面感应区，点击「开始补全」。</div>
+          <span id="complete-elapsed" class="complete-elapsed mono" hidden>0s</span>
+        </div>
+        <div id="complete-wakelock-hint" class="complete-wakelock-hint" hidden></div>
+        <div id="complete-result-strip" class="complete-result-strip" hidden></div>
+      </div>
+      <div id="complete-next-box" class="write-readiness-warn is-warn" hidden>
+        <div class="write-readiness-copy">
+          <strong id="complete-next-title" data-i18n="complete.logsNextTitle">密钥已恢复 · 别忘了按需补读原卡数据</strong>
+          <p id="complete-next-body" class="setting-desc" data-i18n="complete.logsNextBody">侦测反推只还原了钥匙，扇区里的业务数据还在原卡里。如果门禁要核对数据或你要 1:1 写空白卡，拿原卡贴设备 1 秒即可秒读全部数据。</p>
+        </div>
+        <div id="complete-next-actions" class="complete-next-actions">
+          <button type="button" id="btn-complete-switch-card" class="btn btn-sm btn-primary" data-i18n="complete.logsNextBtn">切到贴卡模式 · 1 秒补读数据</button>
+        </div>
+      </div>
+      <details id="complete-advanced" class="manual-keys-box">
+        <summary data-i18n="complete.advancedSummary">高级选项（自定义密钥与本地字典）</summary>
+        <div class="manual-keys-body">
+          <div class="field-group">
+            <label class="field-label" for="complete-keys" data-i18n="complete.keysLabel">已知密钥（可选，12 位十六进制，空格/逗号/换行分隔）</label>
+            <textarea id="complete-keys" class="field-input field-textarea mono" rows="2" placeholder="A0A1A2A3A4A5"></textarea>
+          </div>
+          <div class="field-group">
+            <span class="field-label" data-i18n="complete.dicFileLabel">本地密钥字典（.dic / .txt，仅内存读取）</span>
+            <div class="dic-picker-row">
+              <input type="file" id="complete-dic-file" accept=".dic,.txt,text/plain" hidden />
+              <button type="button" id="btn-complete-dic-pick" class="btn btn-sm" data-i18n="complete.dicPick">选择 .dic / .txt 文件</button>
+              <button type="button" id="btn-complete-dic-clear" class="btn btn-sm btn-ghost-danger" data-i18n="complete.dicClear" hidden>清除</button>
+            </div>
+            <div id="complete-dic-badge" class="dic-badge" hidden></div>
+          </div>
+        </div>
+      </details>
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="btn-complete-cancel" data-close-dialog="dlg-complete" data-i18n="dlg.cancel">取消</button>
+        <button type="button" id="btn-complete-run" class="btn btn-primary" data-i18n="complete.run">开始补全</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Dialog 3c: Write Saved Slot to Physical Blank Card -->
+  <dialog id="dlg-write-card" closedby="any" aria-labelledby="dlg-write-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-write-title" class="dlg-title" data-i18n="writeCard.title">写入实体空白卡</h1>
+        <p id="dlg-write-sub" class="dlg-sub dlg-head-sub"></p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" id="btn-write-close" data-close-dialog="dlg-write-card" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="write-card-body">
+      <div id="write-band-row" class="segmented" role="group" data-i18n-aria-label="writeCard.bandAria" aria-label="写入频段" hidden>
+        <button type="button" data-write-band="hf" class="seg-btn btn-primary" data-i18n="writeCard.bandHf">高频门禁 (UID / CUID)</button>
+        <button type="button" data-write-band="lf" class="seg-btn" data-i18n="writeCard.bandLf">低频 ID 卡 (T5577)</button>
+      </div>
+
+      <div id="write-readiness-warn" class="write-readiness-warn is-warn" hidden>
+        <div class="write-readiness-copy">
+          <strong id="write-readiness-title"></strong>
+          <p id="write-readiness-body" class="setting-desc"></p>
+        </div>
+        <button type="button" id="btn-write-goto-complete" class="btn btn-sm"></button>
+      </div>
+
+      <div id="write-probe-card" class="write-probe-card">
+        <div class="write-probe-copy">
+          <strong id="write-probe-title" data-i18n="writeCard.probeIdleTitle">把空白卡贴在变色龙背面感应区</strong>
+          <p id="write-probe-desc" class="setting-desc" data-i18n="writeCard.probeIdleDesc">支持 Gen1A (UID 后门卡)、Gen2 (CUID 卡) 与 125 kHz T5577 空白扣；可先点击检测确认卡型。</p>
+        </div>
+        <button type="button" id="btn-write-probe" class="btn btn-sm" data-i18n="writeCard.probeBtn">检测空白卡</button>
+      </div>
+
+      <div class="write-safety-note" data-i18n="writeCard.safetyNote">写卡前将自动校验第 0 块卡号校验字节（BCC）与控制位合法性，防止误锁空白卡。</div>
+
+      <details id="write-advanced" class="manual-keys-box">
+        <summary data-i18n="writeCard.advancedSummary">高级写卡选项（写入协议与目标卡密钥）</summary>
+        <div class="manual-keys-body">
+          <div class="field-group" id="write-mode-group">
+            <span class="field-label" data-i18n="writeCard.modeLabel">高频写卡模式</span>
+            <div class="segmented" id="write-mode-row" role="group" data-i18n-aria-label="writeCard.modeLabel" aria-label="高频写卡模式">
+              <button type="button" data-write-mode="auto" class="seg-btn btn-primary" data-i18n="writeCard.modeAuto">自动识别</button>
+              <button type="button" data-write-mode="gen1a" class="seg-btn" data-i18n="writeCard.modeGen1a">Gen1A UID</button>
+              <button type="button" data-write-mode="cuid" class="seg-btn" data-i18n="writeCard.modeCuid">CUID Gen2</button>
+            </div>
+          </div>
+          <div class="field-group" id="write-tkeys-group">
+            <label class="field-label" for="write-target-keys" data-i18n="writeCard.tkeysLabel">目标空白卡原有密钥（可选，全新卡留空即可）</label>
+            <textarea id="write-target-keys" class="field-input field-textarea mono" rows="2" placeholder="FFFFFFFFFFFF"></textarea>
+          </div>
+          <label class="check-row" id="write-nonmagic-row">
+            <input type="checkbox" id="write-allow-nonmagic" />
+            <span data-i18n="writeCard.allowNonMagic">第 0 块无法改号时仍继续写入后续扇区（非魔术卡容错）</span>
+          </label>
+        </div>
+      </details>
+
+      <div id="write-status" class="complete-status" hidden></div>
+
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="btn-write-cancel" data-close-dialog="dlg-write-card" data-i18n="dlg.cancel">取消</button>
+        <button type="button" id="btn-write-run" class="btn btn-primary" data-i18n="writeCard.run">开始写入并校验</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Dialog 4: Device, Language, Security & Firmware (Tabbed Hairline Sections) -->
+  <dialog id="dlg-settings" class="dialog-wide" closedby="any" aria-labelledby="dlg-settings-title">
+    <div class="dlg-head">
+      <h1 id="dlg-settings-title" class="dlg-title" data-i18n="settings.title">设备与安全</h1>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-settings" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="settings-tablist" role="tablist" data-i18n-aria-label="settings.tabsAria" aria-label="设置分类">
+      <button type="button" role="tab" class="settings-tab" id="set-tab-general" aria-selected="true" aria-controls="set-panel-general" tabindex="0" data-settings-tab="general" data-i18n="settings.tabGeneral">常规</button>
+      <button type="button" role="tab" class="settings-tab" id="set-tab-security" aria-selected="false" aria-controls="set-panel-security" tabindex="-1" data-settings-tab="security" data-i18n="settings.tabSecurity">安全</button>
+      <button type="button" role="tab" class="settings-tab" id="set-tab-hardware" aria-selected="false" aria-controls="set-panel-hardware" tabindex="-1" data-settings-tab="hardware" data-i18n="settings.tabHardware">硬件</button>
+    </div>
+
+    <div class="dlg-scroll">
+      <div id="set-panel-general" role="tabpanel" aria-labelledby="set-tab-general">
+        <div class="settings-panel-inner">
+          <!-- Language Setting (Desktop) -->
+          <section class="dlg-section">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong data-i18n="settings.langTitle">界面语言</strong>
+                <p class="setting-desc" data-i18n="settings.langDesc">默认跟随浏览器语言，也可随时手动切换简体中文或 English。</p>
+              </div>
+              <div class="segmented" role="group" aria-label="Interface Language">
+                <button type="button" class="seg-btn" data-lang-set="auto" data-lang-pref data-i18n="settings.langAuto">跟随浏览器</button>
+                <button type="button" class="seg-btn" data-lang-set="zh-CN" data-lang-pref data-i18n="settings.langZh">中文</button>
+                <button type="button" class="seg-btn" data-lang-set="en" data-lang-pref data-i18n="settings.langEn">English</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="dlg-section">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong data-i18n="settings.pollingTitle">自动轮询卡槽</strong>
+                <p class="setting-desc" data-i18n="settings.pollingDesc">
+                  离线刷卡时自动轮询同频段卡槽，认证成功后立即锁定，离场 2 秒恢复原槽位（USB 连接时暂停）。
+                </p>
+              </div>
+              <label class="toggle-wrap" data-i18n-aria-label="settings.pollingAria" aria-label="启用自动轮询卡槽">
+                <input type="checkbox" id="set-polling-enable" class="toggle-input" switch />
+              </label>
+            </div>
+            <div class="polling-foot">
+              <label class="select-field" for="set-polling-interval">
+                <span data-i18n="settings.pollingInterval">轮询间隔</span>
+                <select id="set-polling-interval" class="brand-select">
+                  <option value="300">300 ms</option>
+                  <option value="500">500 ms</option>
+                  <option value="800">800 ms</option>
+                  <option value="1000">1 s</option>
+                  <option value="1500">1.5 s</option>
+                  <option value="2000">2 s</option>
+                  <option value="3000">3 s</option>
+                  <option value="5000">5 s</option>
+                </select>
+              </label>
+              <div class="polling-save-group">
+                <span id="set-polling-status" class="polling-status"></span>
+                <button type="button" id="btn-polling-save" class="btn btn-sm btn-primary" data-i18n="settings.pollingSave">保存配置</button>
+              </div>
+            </div>
+          </section>
+          <section class="dlg-section">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong data-i18n="settings.autoRecoverTitle">连接后自动补全侦测密钥</strong>
+                <p class="setting-desc" data-i18n="settings.autoRecoverDesc">重连设备且侦测日志达到阈值时，在后台自动用 mfkey32 求解并写入对应卡槽，全程不落盘。</p>
+              </div>
+              <label class="toggle-wrap" data-i18n-aria-label="settings.autoRecoverAria" aria-label="启用连接后自动补全侦测密钥">
+                <input type="checkbox" id="set-autorecover-enable" class="toggle-input" switch checked />
+              </label>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div id="set-panel-security" role="tabpanel" aria-labelledby="set-tab-security" hidden>
+        <div class="settings-panel-inner">
+          <!-- Local Access Lock & Security (Desktop) -->
+          <section id="security-panel-desktop" class="dlg-section"></section>
+        </div>
+      </div>
+
+      <div id="set-panel-hardware" role="tabpanel" aria-labelledby="set-tab-hardware" hidden>
+        <div class="settings-panel-inner">
+          <section class="dlg-section">
+            <div class="spec-grid">
+              <div class="spec-row"><span class="spec-k" data-i18n="settings.model">型号</span><span id="set-model" class="spec-v">--</span></div>
+              <div class="spec-row"><span class="spec-k" data-i18n="settings.fw">固件</span><span id="set-fw" class="spec-v mono">--</span></div>
+              <div class="spec-row"><span class="spec-k" data-i18n="settings.port">串口</span><span id="set-port" class="spec-v mono">--</span></div>
+            </div>
+            <div class="telemetry-actions">
+              <button type="button" id="btn-export-backup" class="btn btn-sm" data-i18n="settings.export">导出脱敏快照</button>
+              <button type="button" id="btn-force-save" class="btn btn-sm" data-i18n="settings.saveFlash">保存到设备 Flash</button>
+            </div>
+          </section>
+
+          <section class="dlg-section">
+            <details id="set-fw-details" class="fw-disclosure">
+              <summary>
+                <span id="set-fw-summary" data-i18n="settings.fwSummaryLoading">本地固件校验</span>
+                <span class="panel-hint mono">SHA-256</span>
+              </summary>
+              <div id="set-fw-list" class="fw-list"></div>
+            </details>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Dialog 5: USB Troubleshooting -->
+  <dialog id="dlg-usb-help" closedby="any" aria-labelledby="dlg-usb-title">
+    <div class="dlg-head">
+      <h1 id="dlg-usb-title" class="dlg-title" data-i18n="usb.title">未检测到 USB 设备</h1>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-usb-help" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <p class="dlg-sub" data-i18n="usb.sub">当前处于离线预览模式。按以下步骤连接真实硬件即可自动接管：</p>
+    <ol class="checklist">
+      <li><strong data-i18n="usb.step1Title">优先使用 USB-A 转 USB-C 数据线：</strong><span data-i18n="usb.step1Body">部分主板省略了 Type-C 下拉识别电阻，直插双头 C-to-C 线可能无法识别。</span></li>
+      <li><strong data-i18n="usb.step2Title">确认使用数据线：</strong><span data-i18n="usb.step2Body">请勿使用仅支持供电的纯充电线。</span></li>
+      <li><strong data-i18n="usb.step3Title">轻按机身按键唤醒：</strong><span data-i18n="usb.step3Body">设备休眠时插线后按一下物理按键即可枚举串口。</span></li>
+    </ol>
+    <form method="dialog">
+      <div class="dlg-actions">
+        <button type="submit" value="close" class="btn btn-primary" autofocus data-i18n="usb.ok">知道了</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog 5b: Static Web Connection Manager (Web Bluetooth / Web Serial) -->
+  <dialog id="dlg-web-connect" closedby="any" aria-labelledby="dlg-web-connect-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-web-connect-title" class="dlg-title" data-i18n="webConnect.title">连接 Chameleon Ultra</h1>
+        <p id="dlg-web-connect-sub" class="dlg-sub dlg-head-sub" data-i18n="webConnect.sub">纯网页直连设备，密钥与解算 100% 留在本机浏览器中</p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-web-connect" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div class="web-connect-body">
+      <div id="web-conn-state-card" class="write-probe-card">
+        <div class="write-probe-copy">
+          <strong id="web-conn-state-title" data-i18n="webConnect.stateDisconnected">尚未连接实体设备</strong>
+          <p id="web-conn-state-desc" class="setting-desc" data-i18n="webConnect.stateDisconnectedDesc">按一下变色龙任意按键唤醒蓝牙/串口后，点击下方连接方式。</p>
+        </div>
+        <span id="web-conn-mode-badge" class="fw-badge mono">WEB</span>
+      </div>
+
+      <div id="web-ios-safari-hint" class="write-readiness-warn is-warn" hidden>
+        <div class="write-readiness-copy">
+          <strong data-i18n="webConnect.iosTitle">iOS Safari 暂不支持网页蓝牙</strong>
+          <p class="setting-desc" data-i18n="webConnect.iosBody">请在 App Store 安装免费的 Bluefy 浏览器并粘贴当前网址，即可直接无线连接变色龙。</p>
+        </div>
+        <button type="button" id="btn-web-copy-bluefy" class="btn btn-sm btn-primary" data-i18n="webConnect.copyBluefy">复制网址</button>
+      </div>
+
+      <div class="web-connect-actions">
+        <button type="button" id="btn-web-connect-ble" class="btn btn-primary" data-i18n="webConnect.bleBtn">通过蓝牙连接 (BLE)</button>
+        <button type="button" id="btn-web-connect-usb" class="btn" data-i18n="webConnect.usbBtn">通过 USB 连接 (Web Serial)</button>
+      </div>
+
+      <div class="write-safety-note" data-i18n="webConnect.pinHint">蓝牙首次配对默认 PIN 码为 123456；桌面端也可通过 Chrome / Edge 直接 USB 有线连接，读写与 Nested 解算更快。</div>
+
+      <div id="web-connect-status" class="complete-status" hidden></div>
+
+      <div class="dlg-actions">
+        <button type="button" id="btn-web-disconnect" class="btn btn-ghost-danger" data-i18n="webConnect.disconnectBtn" hidden>断开连接</button>
+        <button type="button" id="btn-web-demo" class="btn" data-close-dialog="dlg-web-connect" data-i18n="webConnect.demoBtn">先看离线演示</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Auth Dialog A: Setup Access Lock Wizard -->
+  <dialog id="dlg-auth-setup" closedby="any" aria-labelledby="dlg-auth-setup-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-auth-setup-title" class="dlg-title" data-i18n="setup.title">启用本地访问锁</h1>
+        <p class="dlg-sub dlg-head-sub" data-i18n="setup.sub">创建本机管理员凭据并备份一次性恢复密钥</p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-auth-setup" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div id="dlg-auth-setup-body"></div>
+  </dialog>
+
+  <!-- Auth Dialog B: Toggle Access Lock ON / OFF -->
+  <dialog id="dlg-auth-toggle" closedby="any" aria-labelledby="dlg-auth-toggle-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-auth-toggle-title" class="dlg-title"></h1>
+        <p id="dlg-auth-toggle-sub" class="dlg-sub dlg-head-sub"></p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-auth-toggle" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div id="dlg-auth-toggle-body"></div>
+  </dialog>
+
+  <!-- Auth Dialog C: Change Password -->
+  <dialog id="dlg-auth-password" closedby="any" aria-labelledby="dlg-auth-password-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-auth-password-title" class="dlg-title" data-i18n="pwd.title">修改访问密码</h1>
+        <p class="dlg-sub dlg-head-sub" data-i18n="pwd.sub">验证当前密码后更新为新密码（至少 8 位）</p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-auth-password" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div id="dlg-auth-password-body"></div>
+  </dialog>
+
+  <!-- Auth Dialog D: MFA Setup / Disable -->
+  <dialog id="dlg-auth-mfa" closedby="any" aria-labelledby="dlg-auth-mfa-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-auth-mfa-title" class="dlg-title" data-i18n="mfa.setupTitle">启用两步验证 (MFA)</h1>
+        <p id="dlg-auth-mfa-sub" class="dlg-sub dlg-head-sub"></p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-auth-mfa" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div id="dlg-auth-mfa-body"></div>
+  </dialog>
+
+  <!-- Auth Dialog E: Rotate Recovery Key -->
+  <dialog id="dlg-auth-rotate" closedby="any" aria-labelledby="dlg-auth-rotate-title">
+    <div class="dlg-head">
+      <div>
+        <h1 id="dlg-auth-rotate-title" class="dlg-title" data-i18n="rotate.title">轮换恢复密钥</h1>
+        <p class="dlg-sub dlg-head-sub" data-i18n="rotate.sub">生成新的 24 位恢复密钥并使旧密钥立即失效</p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-auth-rotate" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+    <div id="dlg-auth-rotate-body"></div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="region" data-i18n-aria-label="toast.regionAria" aria-label="通知"></div>
+  <div id="sr-live" class="sr-only" aria-live="polite"></div>
+
+  <script src="./i18n.js?v=51"></script>
+  <script src="./web-solver.js?v=51"></script>
+  <script src="./web-transport.js?v=51"></script>
+  <script src="./web-bridge.js?v=51"></script>
+  <script src="./qr.js?v=40"></script>
+  <script src="./auth-ui.js?v=51"></script>
+  <script type="module" src="./hardware3d.js?v=40"></script>
+  <script src="./card-anatomy.js?v=51"></script>
+  <script src="./app.js?v=51"></script>
+</body>
+</html>
