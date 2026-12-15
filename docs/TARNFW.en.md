@@ -26,6 +26,17 @@ Chameleon Ultra's hardware is solid (`nRF52840` + `8` dual-band slots), yet dail
 - **Why host software cannot fix it**: PC and phone send frames independently with no mutual coordination, while stock firmware parsed both transports into a single shared ring buffer.
 - **How TarnFW solves it**: Splits frame parsing into isolated `DATA_FRAME_CH_USB` and `DATA_FRAME_CH_BLE` state machines (`data_frame_receive_ch()`). Disconnecting one link resets only that channel (`data_frame_reset_ch()`), and replies route strictly back via `data_frame_get_active_channel()`.
 
+```mermaid
+flowchart LR
+    USB["Desktop USB CDC"] -->|"data_frame_receive_ch(CH_USB)"| P_USB["USB Frame Parser"]
+    BLE["Mobile Bluefy BLE NUS"] -->|"data_frame_receive_ch(CH_BLE)"| P_BLE["BLE Frame Parser"]
+    P_USB -->|"Unplug resets USB buffer only"| CMD["app_cmd Dispatcher"]
+    P_BLE -->|"Disconnect resets BLE buffer only"| CMD
+    CMD -->|"Reply via active_channel"| TX{"Route Response"}
+    TX -->|CH_USB| USB_OUT["USB CDC TX"]
+    TX -->|CH_BLE| BLE_OUT["BLE NUS TX"]
+```
+
 ### 2. Apple & Bluefy-Friendly Fast BLE (`ble_main.c/h`)
 - **Real-world failure**: Over iOS Bluefy or macOS Web Bluetooth, dumps and key recoveries ran noticeably slower than USB and occasionally dropped right after connecting.
 - **Why host tweaks cannot fix it**: Connection intervals and ATT MTU negotiation are governed by the peripheral (`nRF52840`). Stock's `20–75 ms` intervals add round-trip tax, `5s` update delay stalls initial bursts, and stock's `on_conn_params_evt()` calls `sd_ble_gap_disconnect()` whenever a phone rejects a parameter update.
@@ -40,12 +51,51 @@ Designed specifically for high-latency wireless links that can sleep or move out
 | **Stuck in Reader mode after a drop** | Host toggles Reader → scans → toggles Emulator; losing BLE before step 3 leaves the badge silent at doors | **`1053` (`DATA_CMD_ATOMIC_CARD_SCAN`)**: Runs Reader → HF 14A / LF scan → **mandatory Emulator restore** atomically inside firmware. |
 | **Slow sector writes & trailer bricks** | Per-block round-trips bottleneck BLE; writing block 3 (trailer) after an earlier block failure can lock the card | **`2023` / `2024` Burst + Anti-Brick Guard**: Single auth per sector; write tracks `any_failed` and **aborts the `mf1_sector_trailer_blk()` write** if any earlier data block fails, alongside `mf1_decode_access()` checks. |
 
+```mermaid
+sequenceDiagram
+    participant H as Host / Bluefy
+    participant F as TarnFW nRF52840
+    participant C as Card / Blank
+
+    H->>F: CMD 1052 (1-RTT Snapshot)
+    F-->>H: 8 Slots + Battery + Mode + Detection Count
+
+    H->>F: CMD 1053 (Atomic Scan)
+    F->>C: Reader mode -> Probe HF 14A then LF
+    F-->>F: Force restore EMULATOR mode even if link drops
+    F-->>H: Scan result
+
+    H->>F: CMD 2024 (Burst Write Sector)
+    F->>C: Single hardware auth -> Write Data Blocks 0..N-1
+    alt Any prior data block failed
+        F-->>F: Abort Trailer write (anti-brick guard)
+    else All data blocks succeeded
+        F->>C: Verify access bits & write Trailer block
+    end
+    F-->>H: Per-block status
+```
+
 ### 4. Field-Triggered Slot Auto-Cycling (`rfid/polling.c/h` · `1050` / `1051`)
 - **Real-world failure**: Pressing A/B while holding groceries defeats an 8-slot keychain—yet naive community polling forks suffer 4 hardware bugs we audited directly in C:
   1. **Still spins after opening the door** → TarnFW latches onto HF auth success (`MF1` / `NTAG PWD_AUTH` / `Ultralight-C`) via a `volatile` IRQ→main-loop flag and **locks the winning slot immediately** (restoring the original slot `2s` after leaving the field). *(Note: LF 125 kHz has no reader ACK physically observable by the tag, so LF sessions cycle honestly until the reader leaves.)*
   2. **Wears out Flash at turnstiles** → Naive forks write FDS on every rotation. TarnFW adds **`nosave` RAM-only switching** (`zero Flash wear`), defaulting to `1000 ms` (`300–5000 ms` configurable).
   3. **Cross-band locks & `LPCOMP` hard resets** → Enabling `LPCOMP` blindly on pure-HF slots triggers an `INVALID_STATE` assertion reboot. TarnFW locks cycling strictly to the reader's active band and reads `lf_tag_em_is_reader_active()` without touching `LPCOMP`.
   4. **Settings corruption & USB contention** → TarnFW auto-pauses polling while USB is connected and isolates config in **`FDS 0x1002/0x1`** so official **`0x1001/0x1`** stays 100% compatible with stock apps.
+
+```mermaid
+flowchart TD
+    CFG["FDS 0x1002 / 0x1 (Isolated from stock 0x1001)"] --> POLL["polling_process Main Loop"]
+    POLL --> USB{"USB Connected?"}
+    USB -->|Yes| PAUSE["Auto-Pause (Zero Host Conflict)"]
+    USB -->|No| FIELD{"Reader Field Active?"}
+    FIELD -->|"HF 14A Frames"| HF["Cycle HF Slots Only (RAM nosave)"]
+    FIELD -->|"LF Tag Em Active (No LPCOMP)"| LF["Cycle LF Slots Only (RAM nosave)"]
+    HF --> AUTH{"MF1 / NTAG Auth Match?"}
+    AUTH -->|Yes| LOCK["IRQ Volatile Latch -> Lock Slot Immediately"]
+    AUTH -->|No| HF
+    LOCK --> LEAVE["2s Off-Field -> Restore Original Slot"]
+    LF --> LEAVE
+```
 
 ### 5. Standalone Field Ergonomics & Safe Unplug Persist (`app_main.c`)
 - **Real-world failure**: Copying a simple badge or checking exact battery percentage shouldn't require pulling out a phone, and hot-unplugging USB must not drop unsaved changes.
@@ -59,7 +109,18 @@ Designed specifically for high-latency wireless links that can sleep or move out
 
 ---
 
-## 3. Stock `v2.3.0` vs. `TarnFW` Reference Matrix
+## 3. Built-In Web / Desktop / Mobile Architecture View
+
+Click **TarnFW** under the 3D hardware view (or **Settings -> Hardware / Device -> Architecture**) to inspect live running firmware status alongside the side-by-side stock comparison:
+
+<p>
+  <img src="./screenshots/13-desktop-tarnfw-showcase.png" alt="Desktop TarnFW Architecture Modal" width="71%" />
+  <img src="./screenshots/14-mobile-tarnfw-showcase.png" alt="Mobile TarnFW Architecture Modal" width="24%" />
+</p>
+
+---
+
+## 4. Stock `v2.3.0` vs. `TarnFW` Reference Matrix
 
 | Dimension | Stock `v2.3.0` | **TarnFW (`v2.3.0-ux5.1` Baseline)** | Root Problem Eliminated |
 |---|---|---|---|
@@ -73,7 +134,7 @@ Designed specifically for high-latency wireless links that can sleep or move out
 
 ---
 
-## 4. Appendix: Protocol Commands & Lineage
+## 5. Appendix: Protocol Commands & Lineage
 
 | Command ID | Symbol | Role |
 |---|---|---|

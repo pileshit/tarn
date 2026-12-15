@@ -6,6 +6,50 @@
 
 ---
 
+## 界面总览与系统架构
+
+![桌面端主控制台 — 3D 硬件孪生、遥测与 8 卡槽控制台](./docs/screenshots/01-desktop-console.png)
+
+<p>
+  <img src="./docs/screenshots/02-desktop-3d-guide.png" alt="交互式 3D 硬件按键指南" width="32%" />
+  <img src="./docs/screenshots/06-desktop-xray-anatomy.png" alt="扇区体检与 X-Ray 权限解剖" width="32%" />
+  <img src="./docs/screenshots/13-desktop-tarnfw-showcase.png" alt="TarnFW 自研固件架构视图" width="32%" />
+</p>
+
+<p>
+  <img src="./docs/screenshots/09-mobile-wallet.png" alt="移动端卡包视图" width="24%" />
+  <img src="./docs/screenshots/11-mobile-complete-sheet.png" alt="移动端密钥求解抽屉" width="24%" />
+  <img src="./docs/screenshots/12-mobile-device-ble.png" alt="移动端蓝牙与轮槽设置" width="24%" />
+</p>
+
+```mermaid
+flowchart LR
+    subgraph DESK["桌面端单机版 (Tarn.app / Tarn.exe / ELF)"]
+      PY["Python 零依赖桥 (server.py + Win32 serial_win.py)"]
+      NAT["原生多核 C 求解器 (HardNested / RF08S / Nested)"]
+    end
+
+    subgraph WEB["纯静态网页版 (HTTPS + iPhone Bluefy / Chrome)"]
+      UI["Zero-CDN 前端 + Three.js 3D + i18n"]
+      WASM["Web Worker WASM (mf_solvers.wasm)"]
+    end
+
+    subgraph HW["ChameleonUltra (nRF52840 · TarnFW v2.3.0-ux5.1)"]
+      FR["CH_USB / CH_BLE 双通道帧状态机"]
+      CMD["1052 快照 · 1053 原子扫卡 · 2023/2024 防砖突发读写"]
+      POLL["polling.c 零磨损同频自动轮槽 (FDS 0x1002)"]
+    end
+
+    PY -->|"USB CDC 串口"| FR
+    UI -->|"Web Serial / Web BLE (15-30ms MTU)"| FR
+    FR --> CMD
+    FR --> POLL
+```
+
+*(全部截图均经程序化高斯模糊脱敏；完整 14 张流程图解见 [`USER_MANUAL.zh-CN.md`](./docs/USER_MANUAL.zh-CN.md)。)*
+
+---
+
 ## 为什么做 TarnFW 定制固件（对比官方原版 `v2.3.0`）
 
 相比官方原版 `v2.3.0`，**TarnFW**（当前验证基线 `v2.3.0-ux5.1`）在底层协议与实战可靠性上做了 7 项核心重构（完整对比、指令表与演进详见 [**`docs/TARNFW.zh-CN.md`**](./docs/TARNFW.zh-CN.md)）：

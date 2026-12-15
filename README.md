@@ -6,6 +6,50 @@
 
 ---
 
+## Interface Gallery & System Architecture
+
+![Desktop Console — Interactive 3D Hardware Twin, Telemetry & 8-Slot Dock](./docs/screenshots/01-desktop-console.png)
+
+<p>
+  <img src="./docs/screenshots/02-desktop-3d-guide.png" alt="Interactive 3D Button & Firmware Guide" width="32%" />
+  <img src="./docs/screenshots/06-desktop-xray-anatomy.png" alt="Sector X-Ray & Access Bits Anatomy" width="32%" />
+  <img src="./docs/screenshots/13-desktop-tarnfw-showcase.png" alt="TarnFW Firmware Architecture Modal" width="32%" />
+</p>
+
+<p>
+  <img src="./docs/screenshots/09-mobile-wallet.png" alt="Mobile Pocket Wallet" width="24%" />
+  <img src="./docs/screenshots/11-mobile-complete-sheet.png" alt="Mobile Key Recovery Sheet" width="24%" />
+  <img src="./docs/screenshots/12-mobile-device-ble.png" alt="Mobile BLE & Polling Controls" width="24%" />
+</p>
+
+```mermaid
+flowchart LR
+    subgraph DESK["Desktop Standalone (Tarn.app / Tarn.exe / ELF)"]
+      PY["Pure-Stdlib Bridge (server.py + Win32 serial_win.py)"]
+      NAT["Native Multi-Core C Solvers (HardNested / RF08S / Nested)"]
+    end
+
+    subgraph WEB["Pure Static Web Edition (HTTPS + iPhone Bluefy / Chrome)"]
+      UI["Zero-CDN Frontend + Three.js 3D + i18n"]
+      WASM["Web Worker WASM (mf_solvers.wasm)"]
+    end
+
+    subgraph HW["ChameleonUltra (nRF52840 · TarnFW v2.3.0-ux5.1)"]
+      FR["Decoupled CH_USB / CH_BLE Framing"]
+      CMD["1052 Snapshot · 1053 Atomic Scan · 2023/2024 Brick-Guarded Burst"]
+      POLL["polling.c Zero-Wear Band-Isolated Auto-Cycle (FDS 0x1002)"]
+    end
+
+    PY -->|"USB CDC Serial"| FR
+    UI -->|"Web Serial / Web BLE (15-30ms MTU)"| FR
+    FR --> CMD
+    FR --> POLL
+```
+
+*(All UI screenshots are programmatically redacted for UID privacy; see the full 14-image walkthrough in [`USER_MANUAL.en.md`](./docs/USER_MANUAL.en.md).)*
+
+---
+
 ## Why TarnFW (`v2.3.0-ux5.1`)?
 
 Beyond stock `v2.3.0`, **TarnFW** ships seven firmware-level engineering upgrades (see full comparison & protocol reference in [**`docs/TARNFW.en.md`**](./docs/TARNFW.en.md)):

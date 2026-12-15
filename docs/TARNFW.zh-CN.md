@@ -28,6 +28,17 @@ Chameleon Ultra 的硬件底座非常扎实（`nRF52840` + `8` 个独立 HF/LF �
   - 将帧状态机显式拆为两条互不干扰的通道：`DATA_FRAME_CH_USB` 与 `DATA_FRAME_CH_BLE`（`data_frame_receive_ch()`）；
   - 任一物理链路断开时只复位自己的半包缓存（`data_frame_reset_ch()`），响应帧通过 `data_frame_get_active_channel()` 精准原路返回，互不串扰。
 
+```mermaid
+flowchart LR
+    USB["桌面端 USB CDC"] -->|"data_frame_receive_ch(CH_USB)"| P_USB["USB 独立帧状态机"]
+    BLE["手机 Bluefy BLE NUS"] -->|"data_frame_receive_ch(CH_BLE)"| P_BLE["BLE 独立帧状态机"]
+    P_USB -->|"断开仅复位 USB 缓存"| CMD["app_cmd 统一指令分发"]
+    P_BLE -->|"断开仅复位 BLE 缓存"| CMD
+    CMD -->|"路由回 active_channel"| TX{"原路回包"}
+    TX -->|CH_USB| USB_OUT["USB CDC TX"]
+    TX -->|CH_BLE| BLE_OUT["BLE NUS TX"]
+```
+
 ### 2. Apple / Bluefy 极速 BLE 栈（`ble_main.c/h`）
 - **真实痛点**：在 iPhone **Bluefy** 或 macOS 上用浏览器通过 Web Bluetooth 连接变色龙时，刷新卡槽、全卡读取和解密交互比 USB 慢数倍，而且经常连上几秒后无故掉线。
 - **为什么不能只靠网页侧加速？** 蓝牙连接节奏（Connection Interval）和 ATT MTU 协商由从机硬件（`nRF52840`）主动声明；原版 `20–75 ms` 间隔在 iOS 上会拉高往返延迟，更致命的是原版在 `BLE_CONN_PARAMS_EVT_FAILED` 时直接调用 `sd_ble_gap_disconnect` 主动踢断连接——一旦系统侧暂时拒绝参数更新就会直接掉线。
@@ -44,6 +55,30 @@ Chameleon Ultra 的硬件底座非常扎实（`nRF52840` + `8` 个独立 HF/LF �
 | **扫卡途中切走或断连后，变色龙在门禁上失灵** | 原版需上位机先发“切入 Reader 态”、再发扫卡、最后再发“切回 Emulator 态”；若第二步结束前蓝牙断开，硬件会一直卡在 Reader 模式发载波而不响应门禁读卡器 | **`1053`（`DATA_CMD_ATOMIC_CARD_SCAN`）**：把“切入 Reader → 依次扫 HF 14A / LF → **无论命中与否强制切回 Emulator**”收拢成固件内原子状态机，断联也不留坑。 |
 | **M1 扇区读写慢，且写半截极易锁死测试白卡** | 逐块单独发送认证 + 读写请求在 BLE 下耗时极长；若前 3 个数据块写失败、但第 4 块（Trailer 控制块）把新密钥和严苛控制位写进去了，整张卡直接变砖 | **`2023` / `2024` 突发读写 + Trailer 防砖守卫**：单次认证连续读写整扇区；写入时用 `mf1_sector_trailer_blk()` 校验，一旦同批前序数据块写入失败（`any_failed`），**立即熔断跳过控制块写入**，再结合 `mf1_decode_access()` 验校访问位，护住测试白卡。 |
 
+```mermaid
+sequenceDiagram
+    participant H as Host / Bluefy
+    participant F as TarnFW nRF52840
+    participant C as Card / Blank
+
+    H->>F: CMD 1052 (1-RTT Snapshot)
+    F-->>H: 8 Slots + Battery + Mode + Detection Count
+
+    H->>F: CMD 1053 (Atomic Scan)
+    F->>C: Reader mode -> Probe HF 14A then LF
+    F-->>F: Force restore EMULATOR mode even if link drops
+    F-->>H: Scan result
+
+    H->>F: CMD 2024 (Burst Write Sector)
+    F->>C: Single hardware auth -> Write Data Blocks 0..N-1
+    alt Any prior data block failed
+        F-->>F: Abort Trailer write (anti-brick guard)
+    else All data blocks succeeded
+        F->>C: Verify access bits & write Trailer block
+    end
+    F-->>H: Per-block status
+```
+
 ### 4. 读卡器场自动轮槽（`rfid/polling.c/h` · 命令 `1050` / `1051`）
 - **真实痛点**：把多张小区/公司/车库卡放进变色龙，核心目的就是代替厚重一叠门禁卡——但站在闸机前还要拿在手里按 A/B 切换猜槽位，体验并不无感。
 - **为什么不能直接照搬社区盲轮实现？** 我们审计了上游社区实现并直接修掉了 4 个真机致命缺陷：
@@ -51,6 +86,21 @@ Chameleon Ultra 的硬件底座非常扎实（`nRF52840` + `8` 个独立 HF/LF �
   2. **站闸机前狂磨 Flash 寿命** → 社区版每次切槽都走持久化路径，站一分钟等于上百次 FDS 擦写。TarnFW 新增 **`nosave` 纯 RAM 切槽**，轮换期间 **0 次 Flash 写入**，默认间隔 `1000 ms`（支持 `300–5000 ms` 可调）。
   3. **跨频盲轮 + 触碰 `LPCOMP` 触发硬重启** → 在纯 HF 卡槽下盲目开启低频场比较器 `LPCOMP` 会因状态断言直接触发 `APP_ERROR_CHECK` 硬重启；跨频轮换还会把 HF 会话卡死在纯 LF 槽上。TarnFW 改为**会话起点严格锁死同频段轮换**（HF 只轮 HF 槽，LF 只轮 LF 槽），并通过 `lf_tag_em_is_reader_active()` 只读仿真状态标志，永不碰硬件 `LPCOMP`。
   4. **破坏官方配置兼容 + 与 USB 调试打架** → 插着电脑改槽位时自动轮槽会抢切当前槽。TarnFW **连接 USB 时自动暂停轮槽**，并将开关与间隔单独写入 **`FDS 0x1002/0x1`**（保持官方 **`0x1001/0x1`** 原封不动）。
+
+```mermaid
+flowchart TD
+    CFG["FDS 0x1002 / 0x1 (与原厂 0x1001 完全隔离)"] --> POLL["polling_process 主循环"]
+    POLL --> USB{"USB 已连接?"}
+    USB -->|是| PAUSE["自动暂停 (防止与控制台抢槽)"]
+    USB -->|否| FIELD{"检测外部读卡器场"}
+    FIELD -->|"HF 14A 帧活动"| HF["仅轮换 HF 启用槽 (RAM nosave)"]
+    FIELD -->|"LF 仿真活跃 (不碰 LPCOMP)"| LF["仅轮换 LF 启用槽 (RAM nosave)"]
+    HF --> AUTH{"MF1 或 NTAG 认证命中?"}
+    AUTH -->|是| LOCK["IRQ 置位 volatile 闩锁 -> 锁定该槽停转"]
+    AUTH -->|否| HF
+    LOCK --> LEAVE["离开读卡器 2s -> 恢复原默认槽位"]
+    LF --> LEAVE
+```
 
 ### 5. 脱机双键工效与热拔插防丢（`app_main.c`）
 - **真实痛点**：外出遇到一张简单卡只想立刻录进空槽，或出门前想确认剩余电量，还要掏手机连蓝牙太过繁琐；拔掉 USB 数据线瞬间也可能打断未保存的槽位更改。
@@ -65,7 +115,18 @@ Chameleon Ultra 的硬件底座非常扎实（`nRF52840` + `8` 个独立 HF/LF �
 
 ---
 
-## 三、对比官方原版 `v2.3.0` 速查矩阵
+## 三、Web / 桌面 / 移动端内置固件架构视图
+
+在控制台任意端点击 **「TarnFW 特性」** 或 **「设置 → 查看自研设计」**，即可直接对照当前硬件运行版本（已识别 `v2.3.0-ux5.1` 时自动亮绿条），并查阅全套自研能力与原版对照表：
+
+<p>
+  <img src="./screenshots/13-desktop-tarnfw-showcase.png" alt="桌面端 TarnFW 固件架构展示弹窗" width="71%" />
+  <img src="./screenshots/14-mobile-tarnfw-showcase.png" alt="移动端 TarnFW 固件架构展示弹窗" width="24%" />
+</p>
+
+---
+
+## 四、对比官方原版 `v2.3.0` 速查矩阵
 
 | 维度 | 官方原版 `v2.3.0` | **TarnFW (`v2.3.0-ux5.1` 基线)** | 根治的痛点 |
 |---|---|---|---|
@@ -79,7 +140,7 @@ Chameleon Ultra 的硬件底座非常扎实（`nRF52840` + `8` 个独立 HF/LF �
 
 ---
 
-## 四、工程附录：协议指令表与版本演进
+## 五、工程附录：协议指令表与版本演进
 
 | 命令号 | 符号定义 | 功能说明 |
 |---|---|---|
