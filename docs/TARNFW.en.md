@@ -114,8 +114,8 @@ flowchart TD
 Click **TarnFW** under the 3D hardware view (or **Settings -> Hardware / Device -> Architecture**) to inspect live running firmware status alongside the side-by-side stock comparison:
 
 <p>
-  <img src="./screenshots/13-desktop-tarnfw-showcase.png" alt="Desktop TarnFW Architecture Modal" width="71%" />
-  <img src="./screenshots/14-mobile-tarnfw-showcase.png" alt="Mobile TarnFW Architecture Modal" width="24%" />
+  <img src="./screenshots/en/13-desktop-tarnfw-showcase.png" alt="Desktop TarnFW Architecture Modal" width="71%" />
+  <img src="./screenshots/en/14-mobile-tarnfw-showcase.png" alt="Mobile TarnFW Architecture Modal" width="24%" />
 </p>
 
 ---

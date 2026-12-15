@@ -8,18 +8,18 @@
 
 ## Interface Gallery & System Architecture
 
-![Desktop Console — Interactive 3D Hardware Twin, Telemetry & 8-Slot Dock](./docs/screenshots/01-desktop-console.png)
+![Desktop Console — Interactive 3D Hardware Twin, Telemetry & 8-Slot Dock](./docs/screenshots/en/01-desktop-console.png)
 
 <p>
-  <img src="./docs/screenshots/02-desktop-3d-guide.png" alt="Interactive 3D Button & Firmware Guide" width="32%" />
-  <img src="./docs/screenshots/06-desktop-xray-anatomy.png" alt="Sector X-Ray & Access Bits Anatomy" width="32%" />
-  <img src="./docs/screenshots/13-desktop-tarnfw-showcase.png" alt="TarnFW Firmware Architecture Modal" width="32%" />
+  <img src="./docs/screenshots/en/02-desktop-3d-guide.png" alt="Interactive 3D Button & Firmware Guide" width="32%" />
+  <img src="./docs/screenshots/en/06-desktop-xray-anatomy.png" alt="Sector X-Ray & Access Bits Anatomy" width="32%" />
+  <img src="./docs/screenshots/en/13-desktop-tarnfw-showcase.png" alt="TarnFW Firmware Architecture Modal" width="32%" />
 </p>
 
 <p>
-  <img src="./docs/screenshots/09-mobile-wallet.png" alt="Mobile Pocket Wallet" width="24%" />
-  <img src="./docs/screenshots/11-mobile-complete-sheet.png" alt="Mobile Key Recovery Sheet" width="24%" />
-  <img src="./docs/screenshots/12-mobile-device-ble.png" alt="Mobile BLE & Polling Controls" width="24%" />
+  <img src="./docs/screenshots/en/09-mobile-wallet.png" alt="Mobile Pocket Wallet" width="24%" />
+  <img src="./docs/screenshots/en/11-mobile-complete-sheet.png" alt="Mobile Key Recovery Sheet" width="24%" />
+  <img src="./docs/screenshots/en/12-mobile-device-ble.png" alt="Mobile BLE & Polling Controls" width="24%" />
 </p>
 
 ```mermaid
@@ -116,7 +116,7 @@ python3 tools/dfu_flash.py /dev/cu.usbmodemXXXX dist/ultra-dfu-app-ux-v5.zip
 │   ├── USER_MANUAL.zh-CN.md         # 图文并茂全端用户使用手册 (ZH)
 │   ├── DEPLOYMENT.en.md             # Cross-platform build, Web deploy & CI/CD guide (EN)
 │   ├── DEPLOYMENT.zh-CN.md          # 跨平台打包与全端部署手册 (ZH)
-│   └── screenshots/                 # Redacted 12-step Desktop & Mobile screenshots
+│   └── screenshots/                 # Redacted ZH & EN (screenshots/en/) Desktop/Mobile screenshots
 ├── studio/
 │   ├── server.py                    # Local HTTP API + POSIX USB CDC companion bridge
 │   ├── serial_win.py                # Pure-stdlib Win32 ctypes serial & registry discovery

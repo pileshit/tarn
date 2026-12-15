@@ -25,7 +25,7 @@
 
 Connect your Chameleon Ultra via USB-C and launch Studio to open the desktop console (designed for `1366×768` and above):
 
-![Desktop Main Console](./screenshots/01-desktop-console.png)
+![Desktop Main Console](./screenshots/en/01-desktop-console.png)
 
 The workspace is divided into four areas:
 
@@ -40,7 +40,7 @@ The workspace is divided into four areas:
 
 Click **Button Guide** or **Flip Back** under the 3D device to orbit the PCB and inspect interactive hotspots (`Btn A`, `Btn B`, `LEDs`, `RF Coil`, `USB-C`):
 
-![Interactive 3D Button Guide](./screenshots/02-desktop-3d-guide.png)
+![Interactive 3D Button Guide](./screenshots/en/02-desktop-3d-guide.png)
 
 Switch firmware presets (`v4 Custom` / `Stock` / `Lite`) or click **Simulate A / B** to verify physical button mappings:
 
@@ -57,7 +57,7 @@ Switch firmware presets (`v4 Custom` / `Stock` / `Lite`) or click **Simulate A /
 
 Click **+ Add Card** to open the scan wizard and place your physical tag against the rear `RF` antenna:
 
-![Desktop Scan Empty State](./screenshots/03-desktop-scan-empty.png)
+![Desktop Scan Empty State](./screenshots/en/03-desktop-scan-empty.png)
 
 - **HF (13.56 MHz)**: Detects ISO14443-A cards (MIFARE Classic 1K / 4K / EV1, Ultralight / NTAG), reporting UID, ATQA, SAK, and randomized-UID hints.
 - **LF (125 kHz)**: Detects EM410x and HID Prox credentials.
@@ -69,7 +69,7 @@ Click **+ Add Card** to open the scan wizard and place your physical tag against
 
 If an encrypted MIFARE Classic card still has unrecovered sectors after the initial dictionary pass, open **Recover Keys** to inspect and run the staged recovery pipeline:
 
-![Desktop Key Completion Pipeline](./screenshots/04-desktop-complete-card.png)
+![Desktop Key Completion Pipeline](./screenshots/en/04-desktop-complete-card.png)
 
 Supported recovery stages across Desktop and Static Web:
 
@@ -90,7 +90,7 @@ Supported recovery stages across Desktop and Static Web:
 
 For high-security cards that resist Darkside and offer no known keys, switch the slot to **UID-only + Detection Mode**:
 
-![Desktop Detection Logs mfkey32](./screenshots/05-desktop-complete-logs.png)
+![Desktop Detection Logs mfkey32](./screenshots/en/05-desktop-complete-logs.png)
 
 Workflow:
 
@@ -106,7 +106,7 @@ Workflow:
 
 Open **Inspect Card / Sector Data** on any HF slot to explore **Overview / ASCII / Decimal / Hex / Anatomy**:
 
-![Desktop Card Checkup & Sector X-Ray](./screenshots/06-desktop-xray-anatomy.png)
+![Desktop Card Checkup & Sector X-Ray](./screenshots/en/06-desktop-xray-anatomy.png)
 
 - **Clonability Verdict**: Top banner classifies whether the card is a UID-only badge (1:1 writable to `CUID`/`UID`) or contains encrypted sectors awaiting recovery.
 - **Access Bits Decoder**: Translates Block `0`–`2` and Trailer Block `3` access bits (`C1C2C3`) into readable permissions (including exposed-readable `Key B` warnings). Secret keys are masked by default.
@@ -118,7 +118,7 @@ Open **Inspect Card / Sector Data** on any HF slot to explore **Overview / ASCII
 
 Once a slot is complete, click **Write Blank Card** to clone onto a physical keyfob, sticker, or card:
 
-![Desktop Write Blank Card](./screenshots/07-desktop-write-card.png)
+![Desktop Write Blank Card](./screenshots/en/07-desktop-write-card.png)
 
 Studio analyzes the source card and recommends compatible blank media:
 
@@ -135,7 +135,7 @@ Studio analyzes the source card and recommends compatible blank media:
 
 Click **Settings** in the top bar to open **Device & Security** (`General` / `Security` / `Hardware`):
 
-![Desktop Settings & Auto-Cycle Polling](./screenshots/08-desktop-settings-polling.png)
+![Desktop Settings & Auto-Cycle Polling](./screenshots/en/08-desktop-settings-polling.png)
 
 Key controls:
 
@@ -162,10 +162,10 @@ The pure Static Web Edition automatically adapts to mobile viewports (`390×844`
 Mobile user journey across the three tabs (**Wallet / Scan / Device**):
 
 <p>
-  <img src="./screenshots/09-mobile-wallet.png" alt="Mobile Wallet View" width="24%" />
-  <img src="./screenshots/10-mobile-scan.png" alt="Mobile Scan View" width="24%" />
-  <img src="./screenshots/11-mobile-complete-sheet.png" alt="Mobile Key Completion Sheet" width="24%" />
-  <img src="./screenshots/12-mobile-device-ble.png" alt="Mobile Device & BLE Settings" width="24%" />
+  <img src="./screenshots/en/09-mobile-wallet.png" alt="Mobile Wallet View" width="24%" />
+  <img src="./screenshots/en/10-mobile-scan.png" alt="Mobile Scan View" width="24%" />
+  <img src="./screenshots/en/11-mobile-complete-sheet.png" alt="Mobile Key Completion Sheet" width="24%" />
+  <img src="./screenshots/en/12-mobile-device-ble.png" alt="Mobile Device & BLE Settings" width="24%" />
 </p>
 
 1. **Wallet (`1`)**: Swipe across all 8 hardware slots, tap **Emulate** or **Write Card**, and monitor live battery/link status in the header pill.
