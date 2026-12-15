@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Tarn · Norn Lab</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=52" />
+  <link rel="stylesheet" href="./styles.css?v=54" />
 </head>
 <body>
   <div class="console-shell">
@@ -75,6 +75,7 @@
             <button type="button" id="btn-hw-guide" class="hw-3d-pill" aria-expanded="false" aria-controls="hw-guide-card" data-i18n="hw3d.guide">按键指南</button>
             <button type="button" id="btn-hw-flip" class="hw-3d-pill" data-i18n="hw3d.flipBack">翻转背面</button>
             <button type="button" id="btn-hw-reset" class="hw-3d-pill" data-i18n="hw3d.reset" hidden>复位</button>
+            <button type="button" id="btn-tarnfw-info" class="hw-3d-pill" data-open-tarnfw data-i18n="tarnfw.btnShort">TarnFW 特性</button>
           </div>
           <svg id="hw-callout-svg" class="hw-callout-svg" aria-hidden="true" hidden>
             <g class="hw-callout-group">
@@ -313,6 +314,13 @@
         </section>
 
         <section class="dlg-section">
+          <div class="tarnfw-callout">
+            <div class="setting-copy">
+              <strong data-i18n="tarnfw.bannerTitle">TarnFW 增强固件架构</strong>
+              <p class="setting-desc" data-i18n="tarnfw.bannerHint">含双通道防撞包、15–30 ms iOS BLE 与零磨损自动轮槽</p>
+            </div>
+            <button type="button" id="btn-m-tarnfw" class="btn btn-sm" data-open-tarnfw data-i18n="tarnfw.btnOpen">查看自研设计</button>
+          </div>
           <details id="m-fw-details" class="fw-disclosure">
             <summary>
               <span id="m-fw-summary" data-i18n="settings.fwSummaryLoading">本地固件校验</span>
@@ -725,6 +733,13 @@
           </section>
 
           <section class="dlg-section">
+            <div class="tarnfw-callout">
+              <div class="setting-copy">
+                <strong data-i18n="tarnfw.bannerTitle">TarnFW 增强固件架构</strong>
+                <p class="setting-desc" data-i18n="tarnfw.bannerHint">含双通道防撞包、15–30 ms iOS BLE 与零磨损自动轮槽</p>
+              </div>
+              <button type="button" id="btn-set-tarnfw" class="btn btn-sm" data-open-tarnfw data-i18n="tarnfw.btnOpen">查看自研设计</button>
+            </div>
             <details id="set-fw-details" class="fw-disclosure">
               <summary>
                 <span id="set-fw-summary" data-i18n="settings.fwSummaryLoading">本地固件校验</span>
@@ -887,10 +902,128 @@
     <div id="dlg-auth-rotate-body"></div>
   </dialog>
 
+  <!-- Dialog: TarnFW Firmware Architecture Showcase -->
+  <dialog id="dlg-tarnfw" class="dialog-wide" closedby="any" aria-labelledby="dlg-tarnfw-title">
+    <div class="dlg-head">
+      <div>
+        <div class="tarnfw-kicker mono">TARN // NORN LAB FIRMWARE</div>
+        <h1 id="dlg-tarnfw-title" class="dlg-title" data-i18n="tarnfw.title">TarnFW 自研固件架构</h1>
+        <p class="dlg-sub dlg-head-sub" data-i18n="tarnfw.sub">基于官方 v2.3.0 深度重构，兼顾并发稳定、高速蓝牙、零磨损轮槽与随时无损回滚</p>
+      </div>
+      <button type="button" class="icon-btn dlg-close" data-close-dialog="dlg-tarnfw" data-i18n-aria-label="dlg.close" data-i18n-title="dlg.close" aria-label="关闭" title="关闭">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="dlg-scroll">
+      <div id="tarnfw-live-badge" class="tarnfw-live-strip mono"></div>
+
+      <div class="tarnfw-grid">
+        <article class="tarnfw-item">
+          <div class="tarnfw-item-head">
+            <span class="tarnfw-tag mono">CH_USB / CH_BLE</span>
+            <h2 class="tarnfw-item-title" data-i18n="tarnfw.f1Title">USB / BLE 双通道彻底解耦</h2>
+          </div>
+          <p class="tarnfw-item-body" data-i18n="tarnfw.f1Body">把帧解析状态机拆分为独立 CH_USB 与 CH_BLE，彻底消除边插线调试边连蓝牙时的串包与断流。</p>
+        </article>
+
+        <article class="tarnfw-item">
+          <div class="tarnfw-item-head">
+            <span class="tarnfw-tag mono">15–30MS · MTU</span>
+            <h2 class="tarnfw-item-title" data-i18n="tarnfw.f2Title">Apple / Bluefy 极速 BLE 调优</h2>
+          </div>
+          <p class="tarnfw-item-body" data-i18n="tarnfw.f2Body">连接间隔压至 15–30 ms（Apple 下限）、1s 快速协商且拒参不断连，动态适配高 ATT MTU。</p>
+        </article>
+
+        <article class="tarnfw-item">
+          <div class="tarnfw-item-head">
+            <span class="tarnfw-tag mono">CMD 1052 / 1053</span>
+            <h2 class="tarnfw-item-title" data-i18n="tarnfw.f3Title">1-RTT 快照与原子双频扫卡</h2>
+          </div>
+          <p class="tarnfw-item-body" data-i18n="tarnfw.f3Body">1052 单次往返拉齐 8 槽与电量；1053 扫完 HF→LF 后由固件强制恢复模拟态，永不卡死读卡器模式。</p>
+        </article>
+
+        <article class="tarnfw-item">
+          <div class="tarnfw-item-head">
+            <span class="tarnfw-tag mono">CMD 2023 / 2024</span>
+            <h2 class="tarnfw-item-title" data-i18n="tarnfw.f4Title">防砖控制块守卫突发读写</h2>
+          </div>
+          <p class="tarnfw-item-body" data-i18n="tarnfw.f4Body">2023/2024 单次认证连续读写整扇区；前序数据块写失败立即熔断跳过控制块，防止误锁空白卡。</p>
+        </article>
+
+        <article class="tarnfw-item">
+          <div class="tarnfw-item-head">
+            <span class="tarnfw-tag mono">RAM · CMD 1050/1051</span>
+            <h2 class="tarnfw-item-title" data-i18n="tarnfw.f5Title">零磨损同频自动轮槽引擎</h2>
+          </div>
+          <p class="tarnfw-item-body" data-i18n="tarnfw.f5Body">纯 RAM 切换同频段槽位（零 Flash 擦写），MF1/NTAG 认证命中瞬间锁槽，离场 2 秒还原且 USB 时自动暂停。</p>
+        </article>
+
+        <article class="tarnfw-item">
+          <div class="tarnfw-item-head">
+            <span class="tarnfw-tag mono">HOLD-A/B · FDS 0x1002</span>
+            <h2 class="tarnfw-item-title" data-i18n="tarnfw.f6Title">双键离线工效与隔离配置</h2>
+          </div>
+          <p class="tarnfw-item-body" data-i18n="tarnfw.f6Body">长按 A 离线扫卡去重克隆并复用全槽密钥，长按 B 亮 8 颗 LED 电量计；配置独立存 FDS 0x1002，原厂 0x1001 零冲突。</p>
+        </article>
+      </div>
+
+      <section class="tarnfw-cmp-wrap">
+        <h2 class="tarnfw-cmp-heading" data-i18n="tarnfw.cmpHeading">官方原版 v2.3.0 vs TarnFW 对照</h2>
+        <div class="tarnfw-table-scroll">
+          <table class="tarnfw-compare">
+            <thead>
+              <tr>
+                <th data-i18n="tarnfw.colDim">设计维度</th>
+                <th data-i18n="tarnfw.colStock">官方原版 v2.3.0</th>
+                <th data-i18n="tarnfw.colTarnfw">TarnFW (v2.3.0-ux5.1)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="tarnfw.r1Dim">USB + BLE 并发</td>
+                <td data-i18n="tarnfw.r1Stock">共用单帧缓冲，易串包错帧</td>
+                <td class="tarnfw-win" data-i18n="tarnfw.r1Tarnfw">CH_USB / CH_BLE 独立解析与回包路由</td>
+              </tr>
+              <tr>
+                <td data-i18n="tarnfw.r2Dim">iPhone Bluefy 蓝牙</td>
+                <td data-i18n="tarnfw.r2Stock">20–75 ms 间隔，拒参易断连</td>
+                <td class="tarnfw-win" data-i18n="tarnfw.r2Tarnfw">15–30 ms + 动态 MTU，拒参保持在线</td>
+              </tr>
+              <tr>
+                <td data-i18n="tarnfw.r3Dim">扫卡 &amp; 扇区写卡</td>
+                <td data-i18n="tarnfw.r3Stock">多轮串行轮询 + 逐块写</td>
+                <td class="tarnfw-win" data-i18n="tarnfw.r3Tarnfw">1-RTT 快照 + 原子复原 + 控制块熔断防砖</td>
+              </tr>
+              <tr>
+                <td data-i18n="tarnfw.r4Dim">贴读卡器自动轮槽</td>
+                <td data-i18n="tarnfw.r4Stock">需手动按 A/B 切换</td>
+                <td class="tarnfw-win" data-i18n="tarnfw.r4Tarnfw">RAM 零磨损轮询 + 认证命中瞬锁</td>
+              </tr>
+              <tr>
+                <td data-i18n="tarnfw.r5Dim">兼容性与回滚</td>
+                <td data-i18n="tarnfw.r5Stock">原厂设置 0x1001/0x1</td>
+                <td class="tarnfw-win" data-i18n="tarnfw.r5Tarnfw">配置隔离 0x1002/0x1 · 随时刷回 v2.3.0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <p class="tarnfw-foot mono" data-i18n="tarnfw.foot">仅刷写应用区，Bootloader 全程零改动 · 补丁 dist/firmware-ux-v5.patch · 原版回滚 backups/ultra-dfu-app-v2.3.0-stock.zip</p>
+    </div>
+
+    <div class="dlg-actions">
+      <button type="button" class="btn btn-primary" data-close-dialog="dlg-tarnfw" data-i18n="tarnfw.close">关闭</button>
+    </div>
+  </dialog>
+
   <div id="toast-region" class="toast-region" role="region" data-i18n-aria-label="toast.regionAria" aria-label="通知"></div>
   <div id="sr-live" class="sr-only" aria-live="polite"></div>
 
-  <script src="./i18n.js?v=51"></script>
+  <script src="./i18n.js?v=53"></script>
   <script src="./web-solver.js?v=51"></script>
   <script src="./web-transport.js?v=51"></script>
   <script src="./web-bridge.js?v=51"></script>
@@ -898,6 +1031,6 @@
   <script src="./auth-ui.js?v=51"></script>
   <script type="module" src="./hardware3d.js?v=40"></script>
   <script src="./card-anatomy.js?v=51"></script>
-  <script src="./app.js?v=51"></script>
+  <script src="./app.js?v=53"></script>
 </body>
 </html>

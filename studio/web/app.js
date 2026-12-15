@@ -2814,6 +2814,7 @@
         const label = localizeFirmwareLabel(p);
         if (!p.exists) return `<div class="fw-row">${esc(t("settings.fwMissing", { label }))}</div>`;
         const isCurrent =
+          (activeGit.includes("ux5") && p.filename.includes("v5")) ||
           (activeGit.includes("ux4") && p.filename.includes("v4")) ||
           (activeGit.includes("ux3") && p.filename.includes("v3")) ||
           (activeGit.endsWith("-ux") && p.filename === "ultra-dfu-app-ux.zip");
@@ -3652,6 +3653,9 @@
 
   function bindEvents() {
     document.getElementById("btn-hw-guide")?.addEventListener("click", toggleHwGuide);
+    document.querySelectorAll("[data-open-tarnfw]").forEach((btn) => {
+      btn.addEventListener("click", () => openTarnfwDialog());
+    });
     document.getElementById("btn-hw-guide-close")?.addEventListener("click", () => closeHwGuide());
     document.getElementById("hw-guide-card")?.addEventListener("click", (ev) => {
       const edBtn = ev.target.closest("[data-guide-edition]");
@@ -4277,11 +4281,37 @@
     });
   }
 
+  function renderTarnfwDialogStatus() {
+    const strip = document.getElementById("tarnfw-live-badge");
+    if (!strip) return;
+    const st = state.status;
+    const ver = String(st?.git_version || st?.app_version || "").trim();
+    const live = Boolean(st?.connected && !st?.demo_mode);
+    const isTarnfw = live && /-(ux|tarn)/i.test(ver);
+    strip.classList.toggle("active", isTarnfw);
+    if (isTarnfw) {
+      strip.textContent = t("tarnfw.liveRunning", { ver });
+    } else if (live && ver) {
+      strip.textContent = t("tarnfw.liveOther", { ver });
+    } else {
+      strip.textContent = t("tarnfw.liveOffline");
+    }
+  }
+
+  function openTarnfwDialog() {
+    const settingsDlg = document.getElementById("dlg-settings");
+    if (settingsDlg?.open) settingsDlg.close("cancel");
+    renderTarnfwDialogStatus();
+    const dlg = document.getElementById("dlg-tarnfw");
+    if (dlg && !dlg.open) dlg.showModal();
+  }
+
   function rerenderDynamicUI() {
     renderConnection();
     renderRail();
     renderStage();
     renderFirmwareList();
+    renderTarnfwDialogStatus();
     syncAutoRecoverCheckboxes();
     renderAutoSensePills();
     renderAutoRecoverBanner();

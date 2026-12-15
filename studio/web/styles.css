@@ -4957,6 +4957,169 @@ body.auth-locked {
   word-break: break-all;
 }
 
+/* =========================================================
+   TarnFW Firmware Architecture Showcase
+   ========================================================= */
+.tarnfw-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.tarnfw-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--signal);
+  margin-bottom: 3px;
+}
+
+#dlg-tarnfw .dlg-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tarnfw-live-strip,
+.tarnfw-grid,
+.tarnfw-cmp-wrap,
+.tarnfw-foot {
+  flex: 0 0 auto;
+}
+
+.tarnfw-live-strip {
+  padding: 8px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--chassis);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.tarnfw-live-strip.active {
+  border-color: rgb(20 150 68 / 0.35);
+  background: rgb(20 150 68 / 0.08);
+  color: #0e7233;
+}
+
+.tarnfw-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.tarnfw-item {
+  padding: 11px 14px;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.tarnfw-item:nth-child(odd) {
+  border-right: 1px solid var(--rule);
+}
+
+.tarnfw-item:nth-last-child(-n+2) {
+  border-bottom: 0;
+}
+
+.tarnfw-item-head {
+  display: grid;
+  gap: 4px;
+}
+
+.tarnfw-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--signal);
+}
+
+.tarnfw-item-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tarnfw-item-body {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.tarnfw-cmp-wrap {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tarnfw-cmp-heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tarnfw-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.tarnfw-compare {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.tarnfw-compare th,
+.tarnfw-compare td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.tarnfw-compare tr:last-child td {
+  border-bottom: 0;
+}
+
+.tarnfw-compare th {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  background: var(--chassis);
+}
+
+.tarnfw-compare td:first-child {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.tarnfw-win {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tarnfw-foot {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-faint);
+  word-break: break-word;
+}
+
 @media (max-width: 768px) {
   .auth-gate-card {
     padding: 18px 16px;
@@ -4973,5 +5136,26 @@ body.auth-locked {
   .sec-meta-cell + .sec-meta-cell {
     border-left: 0;
     border-top: 1px solid var(--rule);
+  }
+
+  .tarnfw-callout {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .tarnfw-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tarnfw-item:nth-child(odd) {
+    border-right: 0;
+  }
+
+  .tarnfw-item:nth-last-child(-n+2) {
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .tarnfw-item:last-child {
+    border-bottom: 0;
   }
 }

@@ -2,7 +2,18 @@
 
 > Precision instrument console, **TarnFW** enhanced dual-band firmware (`v2.3.0-ux5.1` release baseline), zero-dependency Desktop Console (macOS / Windows / Linux), and pure-static **Web BLE / Web Serial + WebAssembly** pocket app (Chrome / Edge / iPhone **Bluefy**) for **ChameleonUltra** and **ChameleonLite** — part of the **Norn Lab** hardware & privacy ecosystem (`Tarn` · `ASKOS` · `Tyrfing` · `NIMO`).
 
-**[简体中文 README](./README.zh-CN.md)** · **[User Manual (EN)](./docs/USER_MANUAL.en.md)** · **[用户使用手册 (ZH)](./docs/USER_MANUAL.zh-CN.md)** · **[Deployment & Packaging Guide](./docs/DEPLOYMENT.en.md)**
+**[简体中文 README](./README.zh-CN.md)** · **[TarnFW Architecture](./docs/TARNFW.en.md)** · **[User Manual (EN)](./docs/USER_MANUAL.en.md)** · **[用户使用手册 (ZH)](./docs/USER_MANUAL.zh-CN.md)** · **[Deployment & Packaging Guide](./docs/DEPLOYMENT.en.md)**
+
+---
+
+## Why TarnFW (`v2.3.0-ux5.1`)?
+
+Beyond stock `v2.3.0`, **TarnFW** ships seven firmware-level engineering upgrades (see full comparison & protocol reference in [**`docs/TARNFW.en.md`**](./docs/TARNFW.en.md)):
+
+- **Dual-Channel USB + BLE Framing (`CH_USB` / `CH_BLE`)**: Independent frame state machines prevent packet corruption when USB & BLE run concurrently.
+- **Apple / Bluefy Fast BLE**: `15–30 ms` intervals, dynamic ATT MTU length, and resilient param negotiation so iOS BLE stays fast and stable.
+- **1-RTT & Atomic Primitives (`1052` / `1053` / `2023` / `2024`)**: Instant 8-slot snapshot, self-restoring HF→LF atomic scan, and single-auth sector burst read/write with an anti-brick trailer guard.
+- **Zero-Wear Auto-Cycle Slot Polling (`1050` / `1051`)**: Band-isolated, RAM-only slot cycling (`300–5000 ms`) that locks on first auth match and stores config cleanly in `FDS 0x1002/0x1` (bootloader untouched, 1-command stock rollback preserved).
 
 ---
 

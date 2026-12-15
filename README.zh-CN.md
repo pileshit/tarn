@@ -2,7 +2,18 @@
 
 > **Norn Lab** 开源硬件与隐匿工具系列首发作品（同系产品：`Tarn` · `ASKOS 风袋` · `Tyrfing` · `NIMO`）。为 **ChameleonUltra / ChameleonLite** 打造的精密仪器级双端控制台：包含深度定制固件 **TarnFW**（当前验证基线 `v2.3.0-ux5.1`）、零依赖跨平台桌面单机版（macOS / Windows / Linux）与纯静态 **Web BLE / Web Serial + WebAssembly** 移动网页版（支持 Chrome / Edge 与 iPhone **Bluefy** 浏览器）。
 
-**[English README](./README.md)** · **[用户使用手册 (图文版)](./docs/USER_MANUAL.zh-CN.md)** · **[User Manual (EN)](./docs/USER_MANUAL.en.md)** · **[跨平台打包与部署手册](./docs/DEPLOYMENT.zh-CN.md)**
+**[English README](./README.md)** · **[TarnFW 固件设计白皮书](./docs/TARNFW.zh-CN.md)** · **[用户使用手册 (图文版)](./docs/USER_MANUAL.zh-CN.md)** · **[User Manual (EN)](./docs/USER_MANUAL.en.md)** · **[跨平台打包与部署手册](./docs/DEPLOYMENT.zh-CN.md)**
+
+---
+
+## 为什么做 TarnFW 定制固件（对比官方原版 `v2.3.0`）
+
+相比官方原版 `v2.3.0`，**TarnFW**（当前验证基线 `v2.3.0-ux5.1`）在底层协议与实战可靠性上做了 7 项核心重构（完整对比、指令表与演进详见 [**`docs/TARNFW.zh-CN.md`**](./docs/TARNFW.zh-CN.md)）：
+
+- **USB / BLE 双通道独立解耦（`CH_USB` / `CH_BLE`）**：彻底根治桌面 USB 与手机蓝牙同时在线时的串包、错帧和断流。
+- **Apple / iPhone Bluefy 极速 BLE 调优**：`15–30 ms` 连接间隔、动态高 MTU 协商与拒参不断连策略，移动网页端吞吐翻倍且极稳。
+- **低 RTT 原子原语与防砖扇区突发（`1052` / `1053` / `2023` / `2024`）**：1-RTT 全槽快照、自动复原模拟态的原子扫卡、单次认证整扇区读写（含前序失败熔断控制块保护）。
+- **零磨损读卡器场自动轮槽（`1050` / `1051`）**：同频段隔离、仅 RAM 切槽（零 Flash 损耗）、认证命中瞬锁；独立 `FDS 0x1002/0x1` 存储，保留原厂配置兼容与随时无损回滚 `v2.3.0` 能力。
 
 ---
 
