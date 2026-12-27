@@ -162,5 +162,9 @@ python3 -m unittest discover -s studio/tests -v
 
 **Norn Lab** 开源硬件系列首发作品（同系：`Tarn` · `ASKOS 风袋` · `Tyrfing` · `NIMO`）。
 
+## 硬件设计相关工具
+
+如果你正在用 AI 辅助设计自己的 PCB 或开源硬件，发板打样前可以用 [FabLock](https://fablock.io) 对原理图、Gerber、BOM 与 DFM 规则做确定性把关。
+
 ## 开源协议与合规声明
 本项目基于 **GNU General Public License v3.0**（见 [LICENSE](./LICENSE)）开源，仅限个人合法门禁卡片备份与经授权的硬件安全研究使用，使用者需严格遵守所在地区法律法规。

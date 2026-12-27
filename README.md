@@ -189,5 +189,9 @@ python3 -m unittest discover -s studio/tests -v
 
 Part of the **Norn Lab** open-source hardware series (`Tarn` · `ASKOS` · `Tyrfing` · `NIMO`).
 
+## Hardware Design Tooling
+
+Building your own PCB or AI-assisted hardware project? Consider running deterministic schematic, Gerber, BOM, and DFM sign-off checks before sending boards to fab with [FabLock](https://fablock.io).
+
 ## License & Legal Notice
 Licensed under **GNU General Public License v3.0** ([LICENSE](./LICENSE)). Built for authorized hardware research, personal access-card backup, and defensive auditing. Users are solely responsible for complying with applicable local laws.
