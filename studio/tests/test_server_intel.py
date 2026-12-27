@@ -11,6 +11,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -1391,6 +1392,85 @@ class TestPhysicalCardWriting(unittest.TestCase):
         self.assertEqual(key, "CAFEBABE1234")
         self.assertEqual(len(seen_cwd), 1)
         self.assertFalse(pathlib.Path(seen_cwd[0]).exists())
+
+    def test_start_auto_recover_logs_no_deadlock(self):
+        gate = threading.Event()
+        entered = threading.Event()
+
+        def fake_recover(lang="zh-CN", force=False):
+            entered.set()
+            gate.wait(timeout=2.0)
+            return {"ok": True, "status": "noop", "records_total": 0, "updated_slots": [], "sig": ""}
+
+        with server_mod.AUTO_RECOVER_GUARD:
+            server_mod.AUTO_RECOVER_STATE.update(running=False, status="idle", updated_slots=[], last_sig="")
+
+        t0 = time.monotonic()
+        with mock.patch.object(self.bridge, "auto_recover_detection_logs", side_effect=fake_recover):
+            first = self.bridge.start_auto_recover_logs(lang="en", force=True)
+            self.assertTrue(first["started"])
+            self.assertFalse(first["busy"])
+            self.assertTrue(first["state"]["running"])
+            self.assertTrue(entered.wait(timeout=1.0))
+
+            second = self.bridge.start_auto_recover_logs(lang="en", force=True)
+            self.assertFalse(second["started"])
+            self.assertTrue(second["busy"])
+            self.assertTrue(second["state"]["running"])
+
+            gate.set()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                snap = server_mod._auto_recover_snapshot("en")
+                if not snap["running"]:
+                    break
+                time.sleep(0.02)
+            self.assertFalse(server_mod._auto_recover_snapshot("en")["running"])
+        self.assertLess(time.monotonic() - t0, 2.0)
+
+    def test_import_scanned_card_default_atqa_wire_order(self):
+        captured = {}
+
+        def fake_run_session(fn):
+            with mock.patch.object(self.bridge, "_send") as m_send:
+                def send_side_effect(_fd, cmd, data=b"", timeout=1.0):
+                    if cmd == server_mod.CMD_HF14A_SET_ANTI_COLL_DATA:
+                        captured["anti_coll"] = bytes(data)
+                    return (cmd, server_mod.STATUS_SUCCESS, b"")
+                m_send.side_effect = send_side_effect
+                return ("/dev/cu.usbmodemTEST", fn(object()))
+
+        with mock.patch.object(self.bridge, "run_session", side_effect=fake_run_session), \
+             mock.patch.object(server_mod, "save_styles"), \
+             mock.patch.object(server_mod, "save_known_cards"):
+            res = self.bridge.import_scanned_card(
+                slot=3,
+                freq="HF",
+                uid_hex="CAFE1337",
+                atqa="",
+                sak="08",
+                nick="ATQA-Test",
+                icon="card",
+                theme="graphite",
+                defer_decrypt=True,
+                lang="en",
+            )
+        self.assertTrue(res["ok"])
+        self.assertEqual(
+            captured["anti_coll"],
+            bytes([4]) + bytes.fromhex("CAFE1337") + bytes.fromhex("0400") + bytes([0x08, 0x00]),
+        )
+
+    def test_static_zero_dist_exits_after_first_probe(self):
+        ident_samples = [(0x01200145, 0xD9870184), (0x01200145, 0xD9870184)]
+        with mock.patch.object(self.bridge, "_static_samples", return_value=(0x5F7B946C, ident_samples)), \
+             mock.patch.object(server_mod, "run_mf_solver") as m_solver:
+            with self.assertRaises(server_mod._StaticZeroDistError):
+                self.bridge._solve_nested(
+                    object(), 3, server_mod.PICC_AUTHENT1A,
+                    bytes.fromhex("FFFFFFFFFFFF"), 7, server_mod.PICC_AUTHENT1A, 0, lang="en",
+                )
+        m_solver.assert_not_called()
 
 
 if __name__ == "__main__":

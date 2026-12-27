@@ -159,6 +159,10 @@ STATUS_FLASH_READ_FAIL = 0x71
 class NoCardError(ValueError):
     """Raised when card-presence operations find no physical tag on the reader antenna."""
 
+
+class _StaticZeroDistError(Exception):
+    """Raised when a static-nonce tag yields identical (nt, nt_enc) samples (dist=0)."""
+
 TAG_NAMES = {
     0: "未配置",
     100: "EM410X (125kHz)",
@@ -1078,7 +1082,7 @@ class ChameleonSerial:
                     unlocked_sectors = len(sector_dumps)
 
                 self._send(fd, CMD_CHANGE_MODE, bytes([0]))
-                atqa_bytes = bytes.fromhex((atqa or "0004").replace(" ", ""))[:2].ljust(2, b"\x00")
+                atqa_bytes = bytes.fromhex((atqa or "0400").replace(" ", ""))[:2].ljust(2, b"\x00")
                 anti_coll = bytes([len(uid_bytes)]) + uid_bytes + atqa_bytes + bytes([sak_byte, 0])
                 self._send(fd, CMD_SET_SLOT_TAG_TYPE, struct.pack(">BH", slot, tag_type))
                 self._send(fd, CMD_SET_SLOT_DATA_DEFAULT, struct.pack(">BH", slot, tag_type))
@@ -1495,6 +1499,8 @@ class ChameleonSerial:
                 uid, samples = self._static_samples(fd, kblock, ktype, kkey, tblock, ttype)
                 if not samples:
                     continue
+                if len(samples) >= 2 and len(set(samples)) == 1:
+                    raise _StaticZeroDistError()
                 args = [str(uid), str(ttype)]
                 for nt, enc in samples:
                     args += [str(nt), str(enc)]
@@ -2067,7 +2073,11 @@ class ChameleonSerial:
                     )
                     tblock = mf1_first_block(pos // 2)
                     ttype = PICC_AUTHENT1A if pos % 2 == 0 else PICC_AUTHENT1B
-                    key = self._solve_nested(fd, kblock, ktype, kkey, tblock, ttype, prng, lang=lang)
+                    try:
+                        key = self._solve_nested(fd, kblock, ktype, kkey, tblock, ttype, prng, lang=lang)
+                    except _StaticZeroDistError:
+                        print("[complete] pure static-nonce (dist=0) tag detected; skipping remaining staticnested rounds", flush=True)
+                        break
                     if key:
                         found[pos] = bytes.fromhex(key)
                         # Propagate: one key often opens several sectors.
@@ -2524,7 +2534,7 @@ class ChameleonSerial:
         with COMPLETION_GUARD:
             with AUTO_RECOVER_GUARD:
                 if COMPLETION_STATE["running"] or AUTO_RECOVER_STATE["running"]:
-                    return {"started": False, "busy": True, "state": _auto_recover_snapshot(lang)}
+                    return {"started": False, "busy": True, "state": _auto_recover_snapshot_unlocked(lang)}
                 AUTO_RECOVER_STATE["run_id"] = int(AUTO_RECOVER_STATE.get("run_id", 0)) + 1
                 run_id = AUTO_RECOVER_STATE["run_id"]
                 AUTO_RECOVER_STATE.update(
@@ -2539,7 +2549,7 @@ class ChameleonSerial:
                     started_at=time.time(),
                     finished_at=0.0,
                 )
-                snap = _auto_recover_snapshot(lang)
+                snap = _auto_recover_snapshot_unlocked(lang)
 
         def _worker():
             try:
@@ -3556,7 +3566,7 @@ class ChameleonSerial:
                 "card_type": "高频门禁卡 (演示卡片)",
                 "uid_hex": uid_spaced,
                 "uid_dec": int.from_bytes(uid_bytes, "big") if len(uid_bytes) <= 8 else 0,
-                "atqa": "0004",
+                "atqa": "0400",
                 "sak": "08",
                 "chip": demo_chip,
                 "diagnostics": demo_chip["diagnostics"],
@@ -3640,13 +3650,12 @@ AUTO_RECOVER_STATE = {
     "finished_at": 0.0,
     "last_sig": "",
 }
-AUTO_RECOVER_GUARD = threading.Lock()
+AUTO_RECOVER_GUARD = threading.RLock()
 
 
-def _auto_recover_snapshot(lang: str = "zh-CN") -> dict:
-    with AUTO_RECOVER_GUARD:
-        snap = dict(AUTO_RECOVER_STATE)
-        snap["updated_slots"] = [dict(x) for x in (AUTO_RECOVER_STATE.get("updated_slots") or [])]
+def _auto_recover_snapshot_unlocked(lang: str = "zh-CN") -> dict:
+    snap = dict(AUTO_RECOVER_STATE)
+    snap["updated_slots"] = [dict(x) for x in (AUTO_RECOVER_STATE.get("updated_slots") or [])]
     elapsed = (
         time.time() - snap["started_at"]
         if snap["running"]
@@ -3662,6 +3671,11 @@ def _auto_recover_snapshot(lang: str = "zh-CN") -> dict:
         "updated_slots": snap["updated_slots"],
         "elapsed": round(elapsed, 1),
     }
+
+
+def _auto_recover_snapshot(lang: str = "zh-CN") -> dict:
+    with AUTO_RECOVER_GUARD:
+        return _auto_recover_snapshot_unlocked(lang)
 
 BRIDGE = ChameleonSerial()
 AUTH = auth_mod.AuthManager()
@@ -3912,7 +3926,7 @@ class StudioHandler(http.server.SimpleHTTPRequestHandler):
                     int(body["slot"]),
                     str(body.get("freq", "HF")),
                     str(body["uid_hex"]),
-                    str(body.get("atqa", "0004")),
+                    str(body.get("atqa", "0400")),
                     str(body.get("sak", "08")),
                     str(body.get("nick", t_msg(lang, "新卡片", "New Card"))),
                     str(body.get("icon", "card")),
