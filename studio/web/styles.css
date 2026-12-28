@@ -2796,6 +2796,7 @@ dialog.dialog-wide {
   height: min(82vh, 660px);
   max-height: min(88vh, 720px);
   overflow: hidden;
+  flex-direction: column;
 }
 dialog.dialog-wide[open] {
   display: flex;

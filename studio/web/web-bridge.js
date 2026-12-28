@@ -212,6 +212,23 @@
     { slot: 7, hf_type: 0, hf_name: "未配置", hf_nick: "", hf_enabled: false, hf_uid: "", lf_type: 0, lf_name: "未配置", lf_nick: "", lf_enabled: false, lf_uid: "" },
   ];
 
+  const DEMO_NICK_EN = {
+    "公司门禁卡": "Office Access",
+    "小区电梯卡": "Apartment Lift",
+    "老单元门禁": "Building Gate",
+    "地库道闸卡": "Garage Barrier",
+  };
+  function localizeDemoSlots(slots, lang) {
+    if (!String(lang || "").toLowerCase().startsWith("en")) return slots;
+    return slots.map((s) => ({
+      ...s,
+      hf_nick: DEMO_NICK_EN[s.hf_nick] || s.hf_nick,
+      lf_nick: DEMO_NICK_EN[s.lf_nick] || s.lf_nick,
+      hf_name: s.hf_name === "未配置" ? "Empty" : s.hf_name,
+      lf_name: s.lf_name === "未配置" ? "Empty" : s.lf_name,
+    }));
+  }
+
   const STYLES_KEY = "chameleon_web_styles_v1";
   const KNOWN_KEY = "chameleon_web_known_cards_v1";
   const DATA_ACCESS_TABLE = {
@@ -1893,10 +1910,10 @@
       return res.value;
     }
 
-    async function handleSlots() {
+    async function handleSlots(lang = "zh-CN") {
       if (!transport || !transport.isConnected()) {
         clearConnCaches();
-        return { demo_mode: true, busy: false, active_slot: demoActiveSlot, slots: enrichSlots(demoSlots) };
+        return { demo_mode: true, busy: false, active_slot: demoActiveSlot, slots: enrichSlots(localizeDemoSlots(demoSlots, lang)) };
       }
       if (lastSlotsCache && lastSnapshotAt && (performance.now() - lastSnapshotAt) < 1500) {
         return lastSlotsCache;
@@ -2227,7 +2244,7 @@
           found: true,
           demo_mode: true,
           freq: "HF (13.56 MHz)",
-          card_type: "高频门禁卡 (演示卡样)",
+          card_type: tMsg(lang, "高频门禁卡 (演示卡样)", "HF Access Card (Demo)"),
           uid_hex: "04 A1 B2 C3 D4 E5 F6",
           uid_dec: 1308338047313398,
           atqa: "0044",
@@ -3203,7 +3220,7 @@
         return { enabled: false, configured: false, authenticated: true, mfa_enabled: false, static_web_mode: true };
       }
       if (p === "/api/status") return handleStatus(lang);
-      if (p === "/api/slots") return handleSlots();
+      if (p === "/api/slots") return handleSlots(lang);
       if (p === "/api/styles" && method === "GET") return { styles: loadStyles() };
       if (p === "/api/styles" && method === "POST") {
         const slotKey = String(Number(body.slot));
@@ -3312,7 +3329,7 @@
       if (p === "/api/read/scan" && method === "POST") {
         if (!transport || !transport.isConnected()) {
           const demoRes = await scanOnce({ includeLf: true, lang });
-          const slotRecords = demoSlots.map((s) => ({
+          const slotRecords = localizeDemoSlots(demoSlots, lang).map((s) => ({
             slot: s.slot,
             hf_uid: s.hf_uid || "",
             lf_uid: s.lf_uid || "",

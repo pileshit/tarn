@@ -4472,6 +4472,7 @@
     window.ChameleonI18n?.init();
     window.ChameleonI18n?.onChange(() => {
       rerenderDynamicUI();
+      if (state.status?.demo_mode) refreshAll().catch(() => {});
       if (document.getElementById("dlg-web-connect")?.open) renderWebConnectDialog();
     });
 
