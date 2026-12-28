@@ -263,7 +263,7 @@ function buildStudioEnvironment(renderer) {
   addPanel(0xfffaf2, 2.9, [0, 8, 2.5], [Math.PI / 2, 0, 0], [14, 10, 1]);
   addPanel(0xffffff, 2.6, [-7, 4.5, 7], [0.4, 0.72, 0], [9, 6, 1]);
   addPanel(0xdbeafe, 2.3, [8, 2.5, -5], [0, -Math.PI * 0.65, 0], [7, 8, 1]);
-  addPanel(0xeae8e2, 1.45, [0, -7, 0], [-Math.PI / 2, 0, 0], [18, 18, 1]);
+  addPanel(0xf1f3f6, 1.45, [0, -7, 0], [-Math.PI / 2, 0, 0], [18, 18, 1]);
 
   const rt = pmrem.fromScene(envScene, 0.04);
   pmrem.dispose();
